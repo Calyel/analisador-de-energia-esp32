@@ -43,3 +43,20 @@ O sketch [`etapa1_zmpt101b_calibracao.ino`](../../firmware/etapa1_zmpt101b_calib
 3. **Monitoramento em tempo real (`M0` / `M2`)**:
    - Envie `M0` e abra o **Plotter Serial** para visualizar a forma de onda alternada `v_AC` e o envelope `V_RMS`.
    - Envie `M2` no **Monitor Serial** para acompanhar os valores eficazes, offset DC e diagnóstico de saturação.
+
+---
+
+## 4. Evidência de Validação em Bancada
+
+Teste realizado na rede elétrica ($127\text{ V}_{\text{RMS}}$ nominal) com o ZMPT101B alimentado em `3.3V` e sinal conectado ao pino `D4` (`GPIO 4`) da ESP32 DevKit V1:
+
+| Parâmetro Observado | Valor Medido em Bancada | Status |
+| :--- | :--- | :---: |
+| **Tensão RMS (`V_RMS`)** | $\approx 127.8\text{ V}$ (oscilando entre $126.7\text{ V}$ e $128.9\text{ V}$) | Validado |
+| **Tensão de Pico Teórica (`V_Pico_Teorico`)** | $\approx 180.7\text{ V}$ | Validado |
+| **Sinal AC no Sensor (`Sensor_AC`)** | $\approx 357.5\text{ mV}_{\text{RMS}}$ | Validado |
+| **Offset DC (`Offset_DC`)** | $\approx 1673\text{ mV}$ *(centralizado em $\approx V_{CC}/2$)* | Validado |
+| **Excursão Instantânea (`Faixa`)** | $1127\text{ mV}$ a $2271\text{ mV}$ *(ampla margem sem ceifamento)* | Validado |
+| **Fator de Calibração Salvo (`Ganho`)** | `0.35757 V/mV` *(salvo na NVS)* | Validado |
+
+![Saída calibrada no Monitor Serial — Etapa 1.1](../evidencias/etapa_1_1_saida_calibragem.png)

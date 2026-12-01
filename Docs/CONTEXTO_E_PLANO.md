@@ -105,4 +105,14 @@ Para tornar o desenvolvimento previsível e tranquilo, o projeto foi dividido em
      - Remoção automática de offset DC (nível médio em $\approx 1.65\text{ V}$) e conversão para tensão instantânea $v(t)$ em Volts.
      - **Modo Plotter de Onda AC (Padrão)**: Captura janelas de ciclos de $60\text{ Hz}$ sem jitter de Serial durante a aquisição e plota no **Serial Plotter** a senoide de tensão alternada $v(t)$ junto com os envelopes $+V_{\text{RMS}}$, $-V_{\text{RMS}}$ e $0\text{ V}$.
      - **Calibração Interativa no mesmo Firmware**: Comandos via Serial (`CAL <tensao_multimetro>`, `ZERO`, `MODE`, `GAIN <valor>`, `STATUS`, `RESET`) com salvamento automático na memória flash não-volátil (`Preferences` / NVS) da ESP32.
-  3. Criação do guia prático de ligação e calibração do ZMPT101B em `Docs/ETAPA_1_1_ZMPT101B.md`.
+  3. Criação do guia prático de ligação e calibração do ZMPT101B em `Docs/etapas/ETAPA_1_1_ZMPT101B.md`.
+
+### [2026-12-01] — Validação em Bancada da Etapa 1.1, Organização do Repositório e Versionamento Git
+- **O que foi feito**:
+  1. **Validação em bancada da Etapa 1.1 (`ZMPT101B` + `ESP32 DevKit V1`)**:
+     - Ligação consolidada na lateral do pino `3V3` (`3V3`, `GND`, `D4 / GPIO 4`) com leitura em tempo real a $1800\text{ Hz}$ e janela deslizante *Rolling True RMS* em $O(1)$.
+     - Calibração concluída com sucesso em rede $127\text{ V}$: `V_RMS` $\approx 127.8\text{ V}$, `Offset_DC` $\approx 1673\text{ mV}$, `Sensor_AC` $\approx 357.5\text{ mV}_{\text{RMS}}$, excursão segura de `1127..2271 mV` (sem ceifamento) e ganho `0.35757 V/mV` salvo na memória NVS.
+     - Evidência arquivada em `Docs/evidencias/etapa_1_1_saida_calibragem.png` e documentada em `Docs/etapas/ETAPA_1_1_ZMPT101B.md`.
+  2. **Organização estrutural das pastas e inicialização do repositório Git**:
+     - Criação do `README.md` raiz, `.gitignore`, subpastas `Docs/etapas/`, `Docs/evidencias/`, `hardware/` e `software/`.
+     - Inicialização do repositório Git local (`main`) com histórico separado por etapas em commits semânticos e configuração do remoto GitHub (`origin`).
