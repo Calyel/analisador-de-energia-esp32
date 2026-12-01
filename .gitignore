@@ -1,0 +1,25 @@
+# Arquivos temporários de compilação Arduino / ESP32 / PlatformIO
+build/
+.pio/
+*.bin
+*.elf
+*.hex
+*.map
+*.o
+*.d
+
+# IDEs e editores
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Sistema Operacional
+.DS_Store
+Thumbs.db
+
+# Dados brutos locais / logs temporários
+*.log
+*.csv
+!Docs/evidencias/*.csv
