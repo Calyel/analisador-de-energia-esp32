@@ -12,7 +12,7 @@ O objetivo deste projeto é **projetar, modelar, simular e testar um analisador 
 | :--- | :--- | :--- |
 | **ESP32 DevKit V1** | Cérebro do analisador (Aquisição ADC, DSP e conectividade Wi-Fi) | ADC de 12 bits (`0` a `4095`), faixa lógica de `0V` a `3.3V`. Recomendado usar pinos do **ADC1** (`GPIO 32`, `33`, `34`, `35`, `36`, `39`) pois o ADC2 conflita com o Wi-Fi. |
 | **ZMPT101B** | Sensor de Tensão AC | Transformador de potencial (2mA:2mA) + amplificador operacional com trimpot de ajuste de ganho e offset DC em $V_{CC}/2$. Provê isolação galvânica. |
-| **SCT-013** (ex: 10A/1V) | Sensor de Corrente AC | Transformador de corrente não-invasivo. Provê isolação galvânica. Requer malha de polarização DC ($1.65\text{ V}$) e filtro passa-baixas para leitura no ADC da ESP32. |
+| **SCT-013-030** (`30A / 1V`) | Sensor de Corrente AC | Transformador de corrente não-invasivo com *burden* interno de $62\text{ }\Omega$. Provê isolação galvânica. Requer malha de polarização DC ($1.65\text{ V}$ via `10kΩ + 10kΩ` e capacitor `10µF`). |
 
 ### 2.2. Pré-Requisitos e Restrições (Especificação do Projeto)
 1. **Condicionamento e Isolação**:
@@ -51,11 +51,12 @@ Para tornar o desenvolvimento previsível e tranquilo, o projeto foi dividido em
 - [x] **Etapa 1.1 — Sensor de Tensão (`ZMPT101B`) Individual**:
   - Conexão segura com a ESP32 DevKit V1 (alimentação em `3.3V` para manter offset em $\approx 1.65\text{ V}$ dentro da janela segura do ADC).
   - Firmware único com **plotagem da onda senoidal de tensão AC** no Serial Plotter e **calibração interativa via Serial** (ajuste de offset DC, ganho por multímetro de referência e salvamento na memória não-volátil NVS da ESP32).
-- [ ] **Etapa 1.2 — Sensor de Corrente (`SCT-013`) Individual**:
-  - Montagem do divisor de tensão para offset de $1.65\text{ V}$ + capacitor de desacoplamento e filtro RC passa-baixas.
-  - Firmware de calibração de corrente e plotagem da forma de onda AC de corrente.
-- [ ] **Etapa 1.3 — Aquisição Simultânea Tensão + Corrente (Monofásico)**:
-  - Amostragem intercalada com passo de tempo determinístico ($\Delta t$ fixo) para garantir precisão de fase entre $v(t)$ e $i(t)$.
+- [x] **Etapa 1.2 — Sensor de Corrente (`SCT-013-030`) Individual (Contexto e Testes Multímetro)**:
+  - Validação estática ($72\text{ }\Omega$ no P2) e teste funcional com lâmpada LED ($N=2$ voltas, $1.1\text{ mV}_{\text{rms}} \approx 16.5\text{ mA}$).
+  - Especificação do divisor de tensão `10kΩ + 10kΩ` para offset de $1.65\text{ V}$ + capacitor de $10\text{ }\mu\text{F}$ e matemática de calibração documentada em `Docs/etapas/ETAPA_1_2_SCT013_030.md`.
+- [ ] **Etapa 1.3 — Aquisição Simultânea Tensão + Corrente (Monofásico — Fase Única)**:
+  - Firmware implementado e compilado (`firmware/etapa1_3_monofasico_vi/etapa1_3_monofasico_vi.ino`) com amostragem simétrica (`V-I-I-V` a $1800\text{ Hz}$), calibração NVS independente (`CALV`, `CALI`, `CALIMA`, `VOLTAS`) e plotagem dupla de tensão e corrente (`M0`).
+  - Pendente: montagem do condicionamento do `SCT-013-030` na protoboard e validação conjunta em bancada.
 - [ ] **Etapa 1.4 — Expansão Multicanal e Filtragem Anti-Aliasing**:
   - Dimensionamento/simulação do filtro passa-baixas e leitura dos canais de Fase, Neutro e Terra.
 
@@ -116,3 +117,14 @@ Para tornar o desenvolvimento previsível e tranquilo, o projeto foi dividido em
   2. **Organização estrutural das pastas e inicialização do repositório Git**:
      - Criação do `README.md` raiz, `.gitignore`, subpastas `Docs/etapas/`, `Docs/evidencias/`, `hardware/` e `software/`.
      - Inicialização do repositório Git local (`main`) com histórico separado por etapas em commits semânticos e configuração do remoto GitHub (`origin`).
+
+### [2026-12-03] — Contextualização dos Sensores (`ZMPT101B` e `SCT-013-030`) e Firmware Monofásico Simultâneo (Etapa 1.3)
+- **O que foi feito**:
+  1. **Organização e padronização dos guias dos sensores em `Docs/etapas/`**:
+     - Movimentação e integração do guia de corrente do usuário para `Docs/etapas/ETAPA_1_2_SCT013_030.md` (com nota de compatibilidade para o pino `D15 / GPIO 15` na lateral do `3V3` e opção `GPIO 34` em `ADC1`).
+     - Padronização completa do guia do sensor de tensão `Docs/etapas/ETAPA_1_1_ZMPT101B.md` no mesmo formato técnico (especificações, histórico de bancada, condicionamento de sinal, BOM, diagrama elétrico, matemática, firmware e diagnóstico).
+     - Criação do guia unificado `Docs/etapas/ETAPA_1_3_MONOFASICO_VI.md` detalhando a ligação simultânea dos dois sensores para uma fase, calibração e visualização dupla.
+  2. **Firmware Monofásico Unificado (`firmware/etapa1_3_monofasico_vi/etapa1_3_monofasico_vi.ino`)**:
+     - Amostragem simétrica intercalada (`V-I-I-V`) a $1800\text{ Hz}$ (centroide temporal idêntico e sobreamostragem 2x para precisão de $0.5\text{ mV}$) com janela deslizante $O(1)$ em `int64_t` e `double` (sem erro de cancelamento para cargas pequenas).
+     - Calibração independente com persistência na NVS (`CALV`, `CALI`, `CALIMA`, `VOLTAS`, `ZEROV`, `ZEROI`, `NOISEI`), importando automaticamente `k_cal` da Etapa 1.1 na primeira execução.
+     - Plotagem simultânea de tensão e corrente (`M0` com suporte a `AUTO` / `ISCALE`), modos individuais (`M1`, `M2`, `M3`) e monitor calmo (`M4`), verificados por compilação para `esp32doit-devkit-v1` via `arduino-builder` sem erros ou warnings.
