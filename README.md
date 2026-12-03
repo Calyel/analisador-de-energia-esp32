@@ -21,6 +21,8 @@ Projeto_circuitos/
 ├── firmware/
 │   ├── etapa1_zmpt101b_calibracao/
 │   │   └── etapa1_zmpt101b_calibracao.ino   # Firmware Etapa 1.1 (somente tensão ZMPT101B)
+│   ├── etapa1_2_sct013_calibracao/
+│   │   └── etapa1_2_sct013_calibracao.ino   # Firmware Etapa 1.2 (somente corrente SCT-013-030)
 │   └── etapa1_3_monofasico_vi/
 │       └── etapa1_3_monofasico_vi.ino       # Firmware Etapa 1.3 (calibração V+I e plot duplo)
 ├── hardware/
@@ -44,7 +46,7 @@ Projeto_circuitos/
 | Módulo | Etapa | Descrição | Documentação / Firmware | Status |
 | :--- | :---: | :--- | :--- | :---: |
 | **1 — Coleta e Condicionamento** | **1.1** | Sensor de Tensão (`ZMPT101B`): condicionamento `3V3`, calibração NVS e validação | [`ETAPA_1_1_ZMPT101B.md`](Docs/etapas/ETAPA_1_1_ZMPT101B.md) | Concluída |
-| **1 — Coleta e Condicionamento** | **1.2** | Sensor de Corrente (`SCT-013-030`): testes multímetro, polarização `1,65 V` e matemática | [`ETAPA_1_2_SCT013_030.md`](Docs/etapas/ETAPA_1_2_SCT013_030.md) | Documentada |
+| **1 — Coleta e Condicionamento** | **1.2** | Sensor de Corrente (`SCT-013-030`): polarização `1,65 V`, firmware dedicado e calibração NVS | [`ETAPA_1_2_SCT013_030.md`](Docs/etapas/ETAPA_1_2_SCT013_030.md) | Firmware pronto (validar na ESP32) |
 | **1 — Coleta e Condicionamento** | **1.3** | Aquisição simultânea Tensão + Corrente (Monofásico): calibração NVS e plot duplo | [`ETAPA_1_3_MONOFASICO_VI.md`](Docs/etapas/ETAPA_1_3_MONOFASICO_VI.md) | Firmware pronto (validar em bancada) |
 | **1 — Coleta e Condicionamento** | **1.4** | Expansão Multicanal (Fase, Neutro, Terra) e filtro anti-aliasing | — | Pendente |
 | **2 — DSP (Domínio do Tempo)** | **2.1–2.3** | True RMS, Frequência ($60\text{ Hz}$), Potências ($P, Q, S$) e Fator de Potência ($FP$) | — | Pendente |

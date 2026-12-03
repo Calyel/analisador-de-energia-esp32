@@ -51,9 +51,10 @@ Para tornar o desenvolvimento previsível e tranquilo, o projeto foi dividido em
 - [x] **Etapa 1.1 — Sensor de Tensão (`ZMPT101B`) Individual**:
   - Conexão segura com a ESP32 DevKit V1 (alimentação em `3.3V` para manter offset em $\approx 1.65\text{ V}$ dentro da janela segura do ADC).
   - Firmware único com **plotagem da onda senoidal de tensão AC** no Serial Plotter e **calibração interativa via Serial** (ajuste de offset DC, ganho por multímetro de referência e salvamento na memória não-volátil NVS da ESP32).
-- [x] **Etapa 1.2 — Sensor de Corrente (`SCT-013-030`) Individual (Contexto e Testes Multímetro)**:
+- [x] **Etapa 1.2 — Sensor de Corrente (`SCT-013-030`) Individual (Contexto e Firmware Dedicado)**:
   - Validação estática ($72\text{ }\Omega$ no P2) e teste funcional com lâmpada LED ($N=2$ voltas, $1.1\text{ mV}_{\text{rms}} \approx 16.5\text{ mA}$).
-  - Especificação do divisor de tensão `10kΩ + 10kΩ` para offset de $1.65\text{ V}$ + capacitor de $10\text{ }\mu\text{F}$ e matemática de calibração documentada em `Docs/etapas/ETAPA_1_2_SCT013_030.md`.
+  - Especificação do divisor de tensão `10kΩ + 10kΩ` para offset de $1.65\text{ V}$ + capacitor de $10\text{ }\mu\text{F}$ documentada em `Docs/etapas/ETAPA_1_2_SCT013_030.md`.
+  - Firmware dedicado implementado e compilado (`firmware/etapa1_2_sct013_calibracao/etapa1_2_sct013_calibracao.ino`) com sobreamostragem 4x ($0.25\text{ mV}$), calibração NVS (`VOLTAS`, `CAL`, `CALMA`, `ZERO`, `NOISE`) e plotagem AC da corrente.
 - [ ] **Etapa 1.3 — Aquisição Simultânea Tensão + Corrente (Monofásico — Fase Única)**:
   - Firmware implementado e compilado (`firmware/etapa1_3_monofasico_vi/etapa1_3_monofasico_vi.ino`) com amostragem simétrica (`V-I-I-V` a $1800\text{ Hz}$), calibração NVS independente (`CALV`, `CALI`, `CALIMA`, `VOLTAS`) e plotagem dupla de tensão e corrente (`M0`).
   - Pendente: montagem do condicionamento do `SCT-013-030` na protoboard e validação conjunta em bancada.
@@ -128,3 +129,9 @@ Para tornar o desenvolvimento previsível e tranquilo, o projeto foi dividido em
      - Amostragem simétrica intercalada (`V-I-I-V`) a $1800\text{ Hz}$ (centroide temporal idêntico e sobreamostragem 2x para precisão de $0.5\text{ mV}$) com janela deslizante $O(1)$ em `int64_t` e `double` (sem erro de cancelamento para cargas pequenas).
      - Calibração independente com persistência na NVS (`CALV`, `CALI`, `CALIMA`, `VOLTAS`, `ZEROV`, `ZEROI`, `NOISEI`), importando automaticamente `k_cal` da Etapa 1.1 na primeira execução.
      - Plotagem simultânea de tensão e corrente (`M0` com suporte a `AUTO` / `ISCALE`), modos individuais (`M1`, `M2`, `M3`) e monitor calmo (`M4`), verificados por compilação para `esp32doit-devkit-v1` via `arduino-builder` sem erros ou warnings.
+
+### [2026-12-03] — Firmware Dedicado do Sensor de Corrente SCT-013-030 (Etapa 1.2)
+- **O que foi feito**:
+  1. Desenvolvimento do firmware exclusivo para corrente (`firmware/etapa1_2_sct013_calibracao/etapa1_2_sct013_calibracao.ino`) na **ESP32 DevKit V1** (pino padrão `D15 / GPIO 15`, na lateral do `3V3`, com opção documentada para `GPIO 34`).
+  2. Sobreamostragem 4x por tick a $1800\text{ Hz}$ (resolução efetiva de $0.25\text{ mV}$) e janela deslizante $O(1)$ de 6 ciclos em `int64_t` + `double` para capturar com estabilidade até cargas pequenas como lâmpadas LED ($\approx 1.1\text{ mV}_{\text{rms}}$).
+  3. Calibração interativa com persistência na NVS (`VOLTAS`, `CAL`, `CALMA`, `ZERO`, `NOISE`, `VREDE`, `UNIT A/MA`) e 3 modos de visualização (`M0` onda AC + `I_RMS`, `M1` sinal bruto mV para conferir $1.65\text{ V}$, `M2` amperímetro calmo `1x/s`), compilado sem erros nem warnings via `arduino-builder`.
