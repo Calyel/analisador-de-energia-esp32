@@ -17,7 +17,8 @@ Projeto_circuitos/
 │   │   ├── ETAPA_1_2_SCT013_030.md          # Guia completo do sensor de corrente (SCT-013-030)
 │   │   └── ETAPA_1_3_MONOFASICO_VI.md       # Guia da etapa integrada: tensão + corrente (1 fase)
 │   └── evidencias/
-│       └── etapa_1_1_saida_calibragem.png   # Evidência da calibração em bancada do ZMPT101B
+│       ├── etapa_1_1_saida_calibragem.png   # Evidência da calibração em bancada do ZMPT101B
+│       └── etapa_1_2_diagnostico_sct013.png # Evidência do 1º ensaio e diagnóstico do SCT-013-030
 ├── firmware/
 │   ├── etapa1_zmpt101b_calibracao/
 │   │   └── etapa1_zmpt101b_calibracao.ino   # Firmware Etapa 1.1 (somente tensão ZMPT101B)
