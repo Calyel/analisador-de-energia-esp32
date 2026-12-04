@@ -55,9 +55,9 @@ Para tornar o desenvolvimento previsível e tranquilo, o projeto foi dividido em
   - Validação estática ($72\text{ }\Omega$ no P2) e teste funcional com lâmpada LED ($N=2$ voltas, $1.1\text{ mV}_{\text{rms}} \approx 16.5\text{ mA}$).
   - Especificação do divisor de tensão `10kΩ + 10kΩ` para offset de $1.65\text{ V}$ + capacitor de $10\text{ }\mu\text{F}$ documentada em `Docs/etapas/ETAPA_1_2_SCT013_030.md`.
   - Firmware dedicado implementado e compilado (`firmware/etapa1_2_sct013_calibracao/etapa1_2_sct013_calibracao.ino`) com sobreamostragem 4x ($0.25\text{ mV}$), calibração NVS (`VOLTAS`, `CAL`, `CALMA`, `ZERO`, `NOISE`) e plotagem AC da corrente.
-- [ ] **Etapa 1.3 — Aquisição Simultânea Tensão + Corrente (Monofásico — Fase Única)**:
-  - Firmware implementado e compilado (`firmware/etapa1_3_monofasico_vi/etapa1_3_monofasico_vi.ino`) com amostragem simétrica (`V-I-I-V` a $1800\text{ Hz}$), calibração NVS independente (`CALV`, `CALI`, `CALIMA`, `VOLTAS`) e plotagem dupla de tensão e corrente (`M0`).
-  - Pendente: montagem do condicionamento do `SCT-013-030` na protoboard e validação conjunta em bancada.
+- [x] **Etapa 1.3 — Aquisição Simultânea Tensão + Corrente (Monofásico — Fase Única)**:
+  - Firmware implementado e compilado (`firmware/etapa1_3_monofasico_vi/etapa1_3_monofasico_vi.ino`) com amostragem simétrica (`V-I-I-V` a $1800\text{ Hz}$), calibração NVS independente (`CALV`, `CALI`, `CALIMA`, `VOLTAS`), modo Osciloscópio (`OSC`, `CICLOS 1..4`) e plotagem dupla (`M0` + `AUTO`).
+  - **Validada em bancada**: leitura simultânea estável (`V_RMS ~ 131.6 V`, `I_RMS ~ 8.08 A`, `S ~ 1065 VA`) e plotagem senoidal dupla em fase registrada em `Docs/evidencias/etapa_1_3_*.png`.
 - [ ] **Etapa 1.4 — Expansão Multicanal e Filtragem Anti-Aliasing**:
   - Dimensionamento/simulação do filtro passa-baixas e leitura dos canais de Fase, Neutro e Terra.
 
@@ -144,3 +144,7 @@ Para tornar o desenvolvimento previsível e tranquilo, o projeto foi dividido em
      - Captura de janela sincronizada por *trigger* de subida com fração sub-amostra e interpolação *Catmull-Rom* para preencher os `500` pontos do Plotter com `4` ciclos amplos e suaves (`125` pontos/ciclo).
      - Novos comandos interativos persistidos na NVS: `CICLOS 1..4`, `HOLD <ms>`, `OSC` e `STREAM`.
   3. Todos os 3 firmwares compilados e validados para `esp32doit-devkit-v1` via `arduino-builder` com zero erros e zero warnings.
+  4. **Validação em bancada da Etapa 1.3 (`Tensão + Corrente simultâneas`)**:
+     - Divisor do `SCT-013-030` corrigido e ensaio conjunto realizado com carga de $\approx 1{,}06\text{ kVA}$ (`D4` tensão + `D15` corrente).
+     - `M0` (`OSC` + `AUTO`) exibiu 4 ciclos limpos, sincronizados por trigger e proporcionais (`V` $\approx \pm 188\text{ V}$ e `I_Esc` $\approx \pm 120$), arquivado em `Docs/evidencias/etapa_1_3_plot_duplo_vi_auto.png` e `Docs/evidencias/etapa_1_3_telemetria_vi_osc.png`.
+     - `M4` registrou `V_RMS` $\approx 131.6\text{ V}$, `I_RMS` $\approx 8.08\text{ A}$, `S` $\approx 1065\text{ VA}`, `Off[V:1643 I:1296 mV]` e `FaixaV[1149..2136]` / `FaixaI[427..2169]` sem ceifamento em regime permanente (`Docs/evidencias/etapa_1_3_monitor_calmo_m4.png`).

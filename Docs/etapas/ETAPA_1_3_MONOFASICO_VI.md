@@ -108,3 +108,27 @@ Você tem **duas formas** (pode usar a teórica primeiro e refinar com a prátic
      - Por padrão, o **Modo Osciloscópio (`OSC`)** captura `4` ciclos sincronizados por *trigger* e preenche os `500` pontos da tela com interpolação *Catmull-Rom*, evitando que a onda fique espremida.
      - Use **`CICLOS 1`** a **`CICLOS 4`** para ajustar quantos ciclos aparecem na tela, **`HOLD 400`** para controlar a pausa (em ms) entre quadros, ou **`STREAM`** / **`OSC`** para alternar com o fluxo contínuo a $450\text{ Hz}$.
      - **Modos individuais:** envie **`M1`** (só corrente em `mA` + `I_RMS_mA`), **`M2`** (só tensão em `V` + `V_RMS`) ou **`M3`** (sinal bruto em `mV` dos dois canais).
+
+---
+
+## 5. Evidências de Validação em Bancada (Fase Única — Tensão + Corrente)
+
+Ensaio realizado na bancada com os dois sensores ligados simultaneamente na lateral `3V3` da **ESP32 DevKit V1** (`D4 / GPIO 4` para o `ZMPT101B` e `D15 / GPIO 15` para o `SCT-013-030` com $N = 2$ voltas) alimentando uma carga resistiva de $\approx 1{,}06\text{ kVA}$:
+
+| Parâmetro Observado | Valor Medido em Bancada (`M4`) | Observação |
+| :--- | :--- | :--- |
+| **Tensão RMS (`V_RMS`)** | **`131,48 V` – `131,84 V`** ($\approx 131{,}6\text{ V}$) | Leitura estável |
+| **Corrente RMS (`I_RMS`)** | **`7,83 A` – `8,92 A`** ($\approx 8{,}08\text{ A}$) | Forma de onda limpa e em fase com $v(t)$ |
+| **Potência Aparente (`S`)** | **`1030 VA` – `1174 VA`** ($\approx 1065\text{ VA}$) | $S = V_{\text{RMS}} \cdot I_{\text{RMS}}$ |
+| **Offsets DC (`Off`)** | **`V: 1643 mV`** \| **`I: 1296 mV`** | Tensão centrada; corrente deslocada para `~1,30 V` (ainda sem ceifar em regime permanente) |
+| **Excursões Instantâneas** | `FaixaV[1149..2136 mV]` \| `FaixaI[427..2169 mV]` | Em regime permanente dentro da janela segura (`200..3050 mV`) |
+| **Plotter Duplo (`M0` + `OSC` + `AUTO`)** | `4` ciclos sincronizados por *trigger* (`V` $\pm 188\text{ V}$ e `I_Esc` $\pm 120$) | Ondas proporcionais, suaves e alinhadas no zero |
+
+### Plotagem Simultânea Tensão + Corrente (`M0` com `OSC` e `AUTO`)
+![Plot duplo V e I_Esc em modo Osciloscópio com AUTO](../evidencias/etapa_1_3_plot_duplo_vi_auto.png)
+
+### Amostras de Saída do Plotter (`V` e `I_Esc`)
+![Saída numérica do modo M0 com AUTO](../evidencias/etapa_1_3_telemetria_vi_osc.png)
+
+### Monitor Calmo (`M4` — V_RMS, I_RMS, Potência Aparente e Offsets)
+![Monitor calmo M4 com leitura simultânea V+I](../evidencias/etapa_1_3_monitor_calmo_m4.png)
