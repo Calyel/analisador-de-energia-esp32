@@ -136,3 +136,11 @@ Para tornar o desenvolvimento previsível e tranquilo, o projeto foi dividido em
   2. Sobreamostragem 4x por tick a $1800\text{ Hz}$ (resolução efetiva de $0.25\text{ mV}$) e janela deslizante $O(1)$ de 6 ciclos em `int64_t` + `double` para capturar com estabilidade até cargas pequenas como lâmpadas LED ($\approx 1.1\text{ mV}_{\text{rms}}$).
   3. Calibração interativa com persistência na NVS (`VOLTAS`, `CAL`, `CALMA`, `ZERO`, `NOISE`, `VREDE`, `UNIT A/MA`) e 3 modos de visualização (`M0` onda AC + `I_RMS`, `M1` sinal bruto mV para conferir $1.65\text{ V}$, `M2` amperímetro calmo `1x/s`), compilado sem erros nem warnings via `arduino-builder`.
   4. **Primeiro ensaio em bancada (`Docs/evidencias/etapa_1_2_diagnostico_sct013.png`)**: firmware executado em `GPIO 15` (`N=2`, `k_I=0.01500 A/mV`); diagnóstico automático acusou `Offset_DC` em `269.7 mV` (faixa `128..908 mV`, alerta `[VERIFIQUE DIVISOR 10k/10k + P2]`), indicando necessidade de revisar a polarização DC de $1.65\text{ V}$ na protoboard antes da calibração final.
+
+### [2026-12-04] — Modo Osciloscópio com Zoom e Trigger nos Firmwares (Etapas 1.1, 1.2 e 1.3)
+- **O que foi feito**:
+  1. Identificada a causa da compressão horizontal no Plotter Serial da Arduino IDE 1.8.19 (`500` pontos de largura exibindo ~`66` ciclos em fluxo contínuo de `450 Hz`).
+  2. Implementado o **Modo Osciloscópio com Zoom (`OSC`, padrão)** nos 3 firmwares (`etapa1_zmpt101b_calibracao`, `etapa1_2_sct013_calibracao` e `etapa1_3_monofasico_vi`), mantendo amostragem contínua em `1800 Hz` em segundo plano:
+     - Captura de janela sincronizada por *trigger* de subida com fração sub-amostra e interpolação *Catmull-Rom* para preencher os `500` pontos do Plotter com `4` ciclos amplos e suaves (`125` pontos/ciclo).
+     - Novos comandos interativos persistidos na NVS: `CICLOS 1..4`, `HOLD <ms>`, `OSC` e `STREAM`.
+  3. Todos os 3 firmwares compilados e validados para `esp32doit-devkit-v1` via `arduino-builder` com zero erros e zero warnings.

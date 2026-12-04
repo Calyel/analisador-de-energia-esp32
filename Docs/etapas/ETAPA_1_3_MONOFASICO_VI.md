@@ -104,4 +104,7 @@ Você tem **duas formas** (pode usar a teórica primeiro e refinar com a prátic
 3. **Ajuste visual da escala no `M0` (para qualquer potência de carga):**
    - **Carga pequena (ex.: Lâmpada LED de $16{,}5\text{ mA}$) ou Carga alta (ex.: Secador de $10\text{ A}$):** envie **`AUTO`**! O firmware ajusta automaticamente o fator visual para que a senoide de corrente fique com amplitude proporcional à de tensão na mesma janela do Plotter Serial.
    - Para fixar uma escala manual: envie **`ISCALE 1000`** (volta para mA exatos) ou **`ISCALE 100`** (útil para cargas de $1\text{ A}$ a $3\text{ A}$).
-   - **Modos de zoom individual:** envie **`M1`** (só corrente em `mA` + `I_RMS_mA`), **`M2`** (só tensão em `V` + `V_RMS`) ou **`M3`** (sinal bruto em `mV` dos dois canais).
+   - **Modos de zoom e escala no Plotter Serial (`500` pontos):**
+     - Por padrão, o **Modo Osciloscópio (`OSC`)** captura `4` ciclos sincronizados por *trigger* e preenche os `500` pontos da tela com interpolação *Catmull-Rom*, evitando que a onda fique espremida.
+     - Use **`CICLOS 1`** a **`CICLOS 4`** para ajustar quantos ciclos aparecem na tela, **`HOLD 400`** para controlar a pausa (em ms) entre quadros, ou **`STREAM`** / **`OSC`** para alternar com o fluxo contínuo a $450\text{ Hz}$.
+     - **Modos individuais:** envie **`M1`** (só corrente em `mA` + `I_RMS_mA`), **`M2`** (só tensão em `V` + `V_RMS`) ou **`M3`** (sinal bruto em `mV` dos dois canais).

@@ -2,7 +2,7 @@
  * ============================================================================
  * PROJETO: Analisador de Qualidade de Energia Elétrica
  * ETAPA 1.3: Aquisição Monofásica Simultânea (Tensão + Corrente)
- *            Calibração NVS + Plotagem em Tempo Real (ESP32 DevKit V1)
+ *            Calibração NVS + Plotagem Osciloscópio com Zoom (ESP32 DevKit V1)
  * ============================================================================
  *
  * SENSORES SUPORTADOS:
@@ -21,23 +21,28 @@
  *     - Troque PIN_TENSAO   para 35 (GPIO 35 - ADC1_CH7)
  *     - Troque PIN_CORRENTE para 34 (GPIO 34 - ADC1_CH6)
  *
- * ARQUITETURA DSP EM TEMPO REAL:
- *   - Amostragem simétrica intercalada (V-I-I-V) a 1800 Hz (30 amostras/ciclo
- *     de 60 Hz, passo de 555 us) -> zera o atraso de fase entre V e I e reduz
- *     o ruído do ADC por sobreamostragem 2x (resolução efetiva de 0,5 mV).
- *   - Janela deslizante exata O(1) de 6 ciclos (180 amostras = 100 ms) com
- *     aritmética int64_t + double (sem erro de cancelamento em cargas pequenas).
+ * ARQUITETURA DSP + PLOTTER EM MODO OSCILOSCÓPIO:
+ *   - Amostragem simétrica intercalada (V-I-I-V) contínua a 1800 Hz (30 pts/ciclo
+ *     de 60 Hz, passo 555 us) com sobreamostragem 2x (0,5 mV) e janela O(1) de
+ *     6 ciclos (180 amostras = 100 ms) em int64_t + double.
+ *   - Modo OSC (PADRÃO no Plotter Serial): captura 4 ciclos sincronizados por
+ *     cruzamento por zero (Trigger) e interpola via spline Catmull-Rom para
+ *     preencher os 500 pontos do Plotter Serial da Arduino IDE com ondas
+ *     amplas, arredondadas e fáceis de visualizar (em vez de 60+ ciclos espremidos).
  *
  * COMANDOS SERIAL (115200 baud, Nova-linha):
- *   M0          -> Plotter Serial: Tensão (V) + Corrente (mA) juntos [PADRÃO]
- *   M1          -> Plotter Serial: Zoom só na Corrente (mA)
- *   M2          -> Plotter Serial: Zoom só na Tensão (V)
- *   M3          -> Plotter Serial: Diagnóstico Bruto mV (V_mV e I_mV)
- *   M4          -> Monitor Serial: Painel Analisador Calmo (1 leitura/s)
+ *   M0          -> Plotter: Tensão (V) + Corrente (mA) juntos [PADRÃO]
+ *   M1          -> Plotter: Zoom só na Corrente (mA) + I_RMS
+ *   M2          -> Plotter: Zoom só na Tensão (V) + V_RMS
+ *   M3          -> Plotter: Diagnóstico Bruto mV (V_mV e I_mV)
+ *   M4          -> Monitor: Painel Analisador Calmo (1 leitura/s)
+ *   OSC / STREAM-> Alterna entre Modo Osciloscópio com Zoom e Fluxo Contínuo
+ *   CICLOS 4    -> Quantos ciclos exibir na tela do Plotter (1 a 4; padrão: 4)
+ *   HOLD 400    -> Pausa (ms) após desenhar cada quadro no modo OSC (0 = sem pausa)
  *   P           -> Pausa / Retoma rolagem na tela para digitar com calma
- *   CALV 127.4  -> Calibra sensor de tensão com multímetro (salva na NVS)
- *   CALI 5.42   -> Calibra sensor de corrente em Amperes (salva na NVS)
- *   CALIMA 450  -> Calibra sensor de corrente em mA (salva na NVS)
+ *   CALV 127.8  -> Calibra Tensão com multímetro (salva na NVS)
+ *   CALI 5.42   -> Calibra Corrente em Amperes (salva na NVS)
+ *   CALIMA 450  -> Calibra Corrente em mA (salva na NVS)
  *   VOLTAS 2    -> Define nº de voltas no SCT-013-030 (k_I = 0.030 / N)
  *   AUTO        -> Ativa/desativa auto-escala visual da corrente no M0
  *   ISCALE 100  -> Escala manual da corrente no M0 (padrão: 1000 = mA)
@@ -57,14 +62,16 @@ static const int PIN_TENSAO   = 4;
 static const int PIN_CORRENTE = 15;
 
 // ======================== PARÂMETROS DE AMOSTRAGEM ==========================
-static const int FREQ_REDE_HZ        = 60;
-static const int AMOSTRAS_POR_CICLO  = 30;   // 30 amostras/ciclo -> fs = 1800 Hz
-static const int CICLOS_JANELA       = 6;    // Janela deslizante exata de 6 ciclos (100 ms)
-static const int TAM_JANELA          = AMOSTRAS_POR_CICLO * CICLOS_JANELA; // 180 amostras
-static const uint32_t PASSO_US       = 1000000UL / (FREQ_REDE_HZ * AMOSTRAS_POR_CICLO); // 555 us
+static const int FREQ_REDE_HZ         = 60;
+static const int AMOSTRAS_POR_CICLO   = 30;   // 30 amostras/ciclo -> fs = 1800 Hz
+static const int CICLOS_JANELA        = 6;    // Janela deslizante exata de 6 ciclos (100 ms)
+static const int TAM_JANELA           = AMOSTRAS_POR_CICLO * CICLOS_JANELA; // 180 amostras
+static const uint32_t PASSO_US        = 1000000UL / (FREQ_REDE_HZ * AMOSTRAS_POR_CICLO); // 555 us
 
-// A cada 4 amostras (450 Hz) envia 1 ponto ao Plotter Serial (cabe com folga em 115200 bps)
-static const int DIVISOR_STREAM_PLOT = 4;
+// Parâmetros do Plotter Serial (Arduino IDE 1.8.19 exibe 500 pontos de largura)
+static const int      PLOT_PONTOS_TELA    = 500;
+static const uint32_t OSC_PASSO_ENVIO_US  = 2200; // ~454 pontos/s (~1,1s por varredura de 500 pts)
+static const int      DIVISOR_STREAM_PLOT = 4;    // 450 Hz no modo STREAM contínuo
 
 // Limites seguros em milivolts (alimentação / polarização em 3,3 V -> centro ~1650 mV)
 static const uint16_t MV_MIN_SEGURO  = 200;
@@ -95,9 +102,14 @@ float fatorCorrente  = 0.01500f; // A_AC / mV_AC -> (30 A / 1000 mV) / 2 voltas 
 float limiarRuidoIMv = 0.8f;     // Zona morta da corrente (~12 mA em N=2)
 
 // Escala visual da corrente no modo combinado M0
-bool  autoEscalaPlot = false;
-float escalaPlotI    = 1000.0f;  // 1000.0 = exibe em mA por padrão
+bool  autoEscalaPlot  = false;
+float escalaPlotI     = 1000.0f; // 1000.0 = exibe em mA por padrão
 float escalaAutoAtual = 1000.0f;
+
+// Configuração do Modo Osciloscópio (Zoom no Plotter Serial)
+bool     modoOscAtivo    = true; // Padrão: 4 ciclos suaves preenchendo os 500 pts
+int      ciclosNaTela    = 4;    // 1 a 4 ciclos exibidos na tela inteira
+uint32_t holdOscMs       = 400;  // Pausa de 400 ms ao completar o quadro de 500 pts
 
 // Buffers circulares em unidades de 0,5 mV (resultado da soma de 2 leituras simétricas)
 uint16_t bufV2x[TAM_JANELA];
@@ -121,14 +133,27 @@ float iRmsAmps    = 0.0f;
 float iInstAmps   = 0.0f;
 float ultimoIMv   = 1650.0f;
 
+// Snapshot e estado de transmissão do quadro Osciloscópio (não-bloqueante)
+float     oscBufV[TAM_JANELA];
+float     oscBufI[TAM_JANELA];
+float     oscTriggerPos     = 1.0f;
+float     oscVrms           = 0.0f;
+float     oscIrms           = 0.0f;
+ModoSaida oscModoFrame      = MODO_PLOT_VI_COMBINADO;
+bool      oscFrameEmEnvio   = false;
+bool      oscAguardandoHold = false;
+int       oscPontoAtual     = 0;
+uint32_t  oscUltimoEnvioUs  = 0;
+uint32_t  oscFimHoldMs      = 0;
+
 // Monitoramento de excursão min/max para detectar saturação ou erro de ligação
 uint16_t minVMvRecente = 3300, maxVMvRecente = 0;
 uint16_t minIMvRecente = 3300, maxIMvRecente = 0;
 
 // Temporizadores
-uint32_t proximoSampleUs  = 0;
-uint32_t ultimoMonitorMs  = 0;
-uint32_t ultimoAutoEscMs  = 0;
+uint32_t proximoSampleUs   = 0;
+uint32_t ultimoMonitorMs   = 0;
+uint32_t ultimoAutoEscMs   = 0;
 int      contadorDecimacao = 0;
 
 // Buffer não-bloqueante para comandos Serial
@@ -142,7 +167,12 @@ void inicializarJanelas();
 void lerAmostraSimetrica(uint16_t &outV2x, uint16_t &outI2x);
 void processarAmostraTempoReal();
 void atualizarAutoEscalaPlot();
-void enviarSaidaPlotter();
+void reiniciarFrameOsciloscopio();
+void capturarFrameOsciloscopio();
+float catmullRom(float p0, float p1, float p2, float p3, float t);
+float avaliarSinalInterpolado(const float *buf, float pos);
+void processarEnvioOsciloscopio();
+void enviarLinhaPlotter(ModoSaida modo, float vVal, float iVal, float vRms, float iRms);
 void enviarSaidaMonitorCalmo();
 void lerSerialNaoBloqueante();
 void executarComando(String cmd);
@@ -173,7 +203,7 @@ void setup() {
   Serial.print(PIN_TENSAO);
   Serial.print(F(" | Corrente: GPIO "));
   Serial.println(PIN_CORRENTE);
-  Serial.println(F("  Comandos: M0..M4 | P (Pausa) | CALV 127.8 | CALI 1.50 | HELP"));
+  Serial.println(F("  Plotter: Modo OSC (4 ciclos suaves) | Troque com CICLOS 1..4 ou STREAM"));
   Serial.println(F("=================================================================="));
 
   proximoSampleUs = micros();
@@ -184,7 +214,7 @@ void loop() {
   // 1. Leitura 100% não-bloqueante de comandos do usuário
   lerSerialNaoBloqueante();
 
-  // 2. Amostragem determinística contínua a 1800 Hz (555 us)
+  // 2. Amostragem determinística contínua a 1800 Hz (555 us) - nunca para!
   uint32_t agoraUs = micros();
   if ((int32_t)(agoraUs - proximoSampleUs) >= 0) {
     proximoSampleUs += PASSO_US;
@@ -196,13 +226,24 @@ void loop() {
 
     bool emPausa = streamPausado || ((int32_t)(millis() - pausaTemporariaAteMs) < 0);
 
-    // 3. Streaming contínuo para o Plotter Serial (M0..M3)
-    contadorDecimacao++;
-    if (contadorDecimacao >= DIVISOR_STREAM_PLOT) {
-      contadorDecimacao = 0;
-      if (!emPausa && modoAtual != MODO_MONITOR_CALMO) {
-        enviarSaidaPlotter();
+    // Se estiver em modo STREAM contínuo, envia a 450 Hz como osciloscópio corrido
+    if (!modoOscAtivo && !emPausa && modoAtual != MODO_MONITOR_CALMO) {
+      contadorDecimacao++;
+      if (contadorDecimacao >= DIVISOR_STREAM_PLOT) {
+        contadorDecimacao = 0;
+        enviarLinhaPlotter(modoAtual,
+                           (modoAtual == MODO_PLOT_BRUTO_MV) ? ultimoVMv : vInstVolts,
+                           (modoAtual == MODO_PLOT_BRUTO_MV) ? ultimoIMv : iInstAmps,
+                           vRmsVolts, iRmsAmps);
       }
+    }
+  }
+
+  // 3. Se estiver no modo OSC (Zoom), gerencia varredura de 500 pts não-bloqueante
+  if (modoOscAtivo && modoAtual != MODO_MONITOR_CALMO) {
+    bool emPausa = streamPausado || ((int32_t)(millis() - pausaTemporariaAteMs) < 0);
+    if (!emPausa) {
+      processarEnvioOsciloscopio();
     }
   }
 
@@ -224,12 +265,6 @@ void loop() {
 
 // ======================== NÚCLEO DE AQUISIÇÃO E DSP O(1) ====================
 
-/**
- * Leitura simétrica intercalada (V - I - I - V):
- * - Mantém o centroide temporal de V e I idêntico (elimina defasagem de amostragem).
- * - Faz sobreamostragem 2x em ambos os canais (unidade resultante = 0,5 mV),
- *   melhorando a resolução efetiva para cargas pequenas no SCT-013.
- */
 void lerAmostraSimetrica(uint16_t &outV2x, uint16_t &outI2x) {
   uint32_t v1 = analogReadMilliVolts(PIN_TENSAO);
   uint32_t i1 = analogReadMilliVolts(PIN_CORRENTE);
@@ -267,7 +302,6 @@ void processarAmostraTempoReal() {
   uint16_t antigoV2x = bufV2x[idxJanela];
   uint16_t antigoI2x = bufI2x[idxJanela];
 
-  // Atualização O(1) exata das somas acumuladas em int64_t
   somaV2x     += (int64_t)novoV2x - (int64_t)antigoV2x;
   somaQuadV2x += (int64_t)novoV2x * (int64_t)novoV2x - (int64_t)antigoV2x * (int64_t)antigoV2x;
 
@@ -282,7 +316,6 @@ void processarAmostraTempoReal() {
     idxJanela = 0;
   }
 
-  // Converte para mV para monitoramento de ceifamento/offset
   ultimoVMv = (float)novoV2x * 0.5f;
   ultimoIMv = (float)novoI2x * 0.5f;
 
@@ -293,7 +326,6 @@ void processarAmostraTempoReal() {
   if (iMvInt < minIMvRecente) minIMvRecente = iMvInt;
   if (iMvInt > maxIMvRecente) maxIMvRecente = iMvInt;
 
-  // Cálculos em double (64 bits) para evitar perda de precisão por cancelamento em sinais pequenos
   double mediaV2x     = (double)somaV2x / (double)TAM_JANELA;
   double mediaQuadV2x = (double)somaQuadV2x / (double)TAM_JANELA;
   double varV2x       = mediaQuadV2x - (mediaV2x * mediaV2x);
@@ -330,7 +362,6 @@ void processarAmostraTempoReal() {
 void atualizarAutoEscalaPlot() {
   if (iRmsAmps < 0.002f || vRmsVolts < 5.0f) return;
 
-  // Escolhe o multiplicador mais próximo em passos limpos para manter a corrente visível junto à tensão
   static const float degraus[] = {1.0f, 5.0f, 10.0f, 20.0f, 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f};
   float alvo = (0.75f * vRmsVolts) / iRmsAmps;
 
@@ -344,42 +375,171 @@ void atualizarAutoEscalaPlot() {
     }
   }
 
-  // Histerese simples: só troca se mudar bastante para evitar saltos constantes no gráfico
   if (melhor > escalaAutoAtual * 1.9f || melhor < escalaAutoAtual * 0.52f) {
     escalaAutoAtual = melhor;
   }
 }
 
+// ======================== MODO OSCILOSCÓPIO (ZOOM + TRIGGER) ================
+
+void reiniciarFrameOsciloscopio() {
+  oscFrameEmEnvio   = false;
+  oscAguardandoHold = false;
+  oscPontoAtual     = 0;
+}
+
+float catmullRom(float p0, float p1, float p2, float p3, float t) {
+  float t2 = t * t;
+  float t3 = t2 * t;
+  return 0.5f * (
+    (2.0f * p1) +
+    (-p0 + p2) * t +
+    (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t2 +
+    (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t3
+  );
+}
+
+float avaliarSinalInterpolado(const float *buf, float pos) {
+  int i1 = (int)floorf(pos);
+  float t = pos - (float)i1;
+  int i0 = (i1 > 0) ? (i1 - 1) : 0;
+  int i2 = (i1 + 1 < TAM_JANELA) ? (i1 + 1) : (TAM_JANELA - 1);
+  int i3 = (i1 + 2 < TAM_JANELA) ? (i1 + 2) : (TAM_JANELA - 1);
+  i1 = constrain(i1, 0, TAM_JANELA - 1);
+  return catmullRom(buf[i0], buf[i1], buf[i2], buf[i3], t);
+}
+
+void capturarFrameOsciloscopio() {
+  oscModoFrame = modoAtual;
+  oscVrms = vRmsVolts;
+  oscIrms = iRmsAmps;
+
+  bool semV = (vRmsVMv < limiarRuidoVMv);
+  bool semI = (vRmsIMv < limiarRuidoIMv);
+
+  // Reconstrói os últimos 6 ciclos em ordem cronológica (0 = mais antigo)
+  for (int k = 0; k < TAM_JANELA; k++) {
+    int idx = (idxJanela + k) % TAM_JANELA;
+    float vMv = (float)bufV2x[idx] * 0.5f;
+    float iMv = (float)bufI2x[idx] * 0.5f;
+
+    if (oscModoFrame == MODO_PLOT_BRUTO_MV) {
+      oscBufV[k] = vMv;
+      oscBufI[k] = iMv;
+    } else {
+      oscBufV[k] = semV ? 0.0f : (vMv - offsetDcVMv) * fatorTensao;
+      oscBufI[k] = semI ? 0.0f : (iMv - offsetDcIMv) * fatorCorrente;
+    }
+  }
+
+  // Seleciona o sinal e nível de referência para o Trigger de subida
+  const float *sigTrig = nullptr;
+  float nivelTrig = 0.0f;
+
+  if (oscModoFrame == MODO_PLOT_CORRENTE) {
+    if (!semI) { sigTrig = oscBufI; nivelTrig = 0.0f; }
+  } else if (oscModoFrame == MODO_PLOT_BRUTO_MV) {
+    if (!semV) { sigTrig = oscBufV; nivelTrig = offsetDcVMv; }
+    else if (!semI) { sigTrig = oscBufI; nivelTrig = offsetDcIMv; }
+  } else {
+    if (!semV) { sigTrig = oscBufV; nivelTrig = 0.0f; }
+    else if (!semI) { sigTrig = oscBufI; nivelTrig = 0.0f; }
+  }
+
+  int nAmostrasPlot = ciclosNaTela * AMOSTRAS_POR_CICLO; // máx 4 * 30 = 120
+  int maxSearchIdx  = TAM_JANELA - nAmostrasPlot - 3;   // >= 57 (quase 2 ciclos de busca)
+
+  oscTriggerPos = 1.0f;
+  if (sigTrig != nullptr) {
+    for (int i = 2; i <= maxSearchIdx; i++) {
+      float a = sigTrig[i - 1] - nivelTrig;
+      float b = sigTrig[i] - nivelTrig;
+      if (a < 0.0f && b >= 0.0f) {
+        float denom = b - a;
+        float frac  = (denom > 1e-6f) ? (-a / denom) : 0.0f;
+        oscTriggerPos = (float)(i - 1) + frac;
+        break;
+      }
+    }
+  }
+
+  oscPontoAtual     = 0;
+  oscFrameEmEnvio   = true;
+  oscAguardandoHold = false;
+  oscUltimoEnvioUs  = micros() - OSC_PASSO_ENVIO_US;
+}
+
+void processarEnvioOsciloscopio() {
+  if (oscAguardandoHold) {
+    if ((int32_t)(millis() - oscFimHoldMs) >= 0) {
+      oscAguardandoHold = false;
+      capturarFrameOsciloscopio();
+    }
+    return;
+  }
+
+  if (!oscFrameEmEnvio) {
+    capturarFrameOsciloscopio();
+  }
+
+  uint32_t agoraUs = micros();
+  if ((int32_t)(agoraUs - oscUltimoEnvioUs) < (int32_t)OSC_PASSO_ENVIO_US) {
+    return;
+  }
+  if (Serial.availableForWrite() < 40) {
+    return;
+  }
+
+  oscUltimoEnvioUs = agoraUs;
+
+  float nAmostrasPlot = (float)(ciclosNaTela * AMOSTRAS_POR_CICLO);
+  float pos = oscTriggerPos + ((float)oscPontoAtual / (float)PLOT_PONTOS_TELA) * nAmostrasPlot;
+
+  float vInterp = avaliarSinalInterpolado(oscBufV, pos);
+  float iInterp = avaliarSinalInterpolado(oscBufI, pos);
+
+  enviarLinhaPlotter(oscModoFrame, vInterp, iInterp, oscVrms, oscIrms);
+
+  oscPontoAtual++;
+  if (oscPontoAtual >= PLOT_PONTOS_TELA) {
+    oscFrameEmEnvio = false;
+    if (holdOscMs > 0) {
+      oscAguardandoHold = true;
+      oscFimHoldMs = millis() + holdOscMs;
+    }
+  }
+}
+
 // ======================== SAÍDAS SERIAL (PLOTTER E MONITOR) =================
 
-void enviarSaidaPlotter() {
+void enviarLinhaPlotter(ModoSaida modo, float vVal, float iVal, float vRms, float iRms) {
   if (Serial.availableForWrite() < 36) return;
 
-  if (modoAtual == MODO_PLOT_VI_COMBINADO) {
+  if (modo == MODO_PLOT_VI_COMBINADO) {
     float mult = autoEscalaPlot ? escalaAutoAtual : escalaPlotI;
     Serial.print(F("V:"));
-    Serial.print(vInstVolts, 1);
+    Serial.print(vVal, 1);
     if (!autoEscalaPlot && fabsf(mult - 1000.0f) < 0.1f) {
       Serial.print(F(",I_mA:"));
     } else {
       Serial.print(F(",I_Esc:"));
     }
-    Serial.println(iInstAmps * mult, 1);
-  } else if (modoAtual == MODO_PLOT_CORRENTE) {
+    Serial.println(iVal * mult, 1);
+  } else if (modo == MODO_PLOT_CORRENTE) {
     Serial.print(F("i_mA:"));
-    Serial.print(iInstAmps * 1000.0f, 1);
+    Serial.print(iVal * 1000.0f, 1);
     Serial.print(F(",I_RMS_mA:"));
-    Serial.println(iRmsAmps * 1000.0f, 1);
-  } else if (modoAtual == MODO_PLOT_TENSAO) {
+    Serial.println(iRms * 1000.0f, 1);
+  } else if (modo == MODO_PLOT_TENSAO) {
     Serial.print(F("v_V:"));
-    Serial.print(vInstVolts, 1);
+    Serial.print(vVal, 1);
     Serial.print(F(",V_RMS:"));
-    Serial.println(vRmsVolts, 1);
-  } else if (modoAtual == MODO_PLOT_BRUTO_MV) {
+    Serial.println(vRms, 1);
+  } else if (modo == MODO_PLOT_BRUTO_MV) {
     Serial.print(F("V_mV:"));
-    Serial.print(ultimoVMv, 0);
+    Serial.print(vVal, 0);
     Serial.print(F(",I_mV:"));
-    Serial.println(ultimoIMv, 0);
+    Serial.println(iVal, 0);
   }
 }
 
@@ -450,8 +610,8 @@ void executarComando(String cmd) {
   String upper = cmd;
   upper.toUpperCase();
 
-  // Pausa automática de 5s ao executar comando para permitir leitura tranquila
   pausaTemporariaAteMs = millis() + 5000UL;
+  reiniciarFrameOsciloscopio();
 
   if (upper == "P" || upper == "PAUSA" || upper == "PAUSE") {
     streamPausado = !streamPausado;
@@ -468,28 +628,64 @@ void executarComando(String cmd) {
   if (upper == "M0") {
     modoAtual = MODO_PLOT_VI_COMBINADO;
     streamPausado = false;
-    pausaTemporariaAteMs = millis() + 1200UL;
+    pausaTemporariaAteMs = millis() + 1000UL;
     Serial.println(F("\n>>> Modo M0: Plot Tensão (V) + Corrente (Abra o Plotter Serial!) <<<\n"));
   } else if (upper == "M1") {
     modoAtual = MODO_PLOT_CORRENTE;
     streamPausado = false;
-    pausaTemporariaAteMs = millis() + 1200UL;
+    pausaTemporariaAteMs = millis() + 1000UL;
     Serial.println(F("\n>>> Modo M1: Plot exclusivo da Corrente (mA) <<<\n"));
   } else if (upper == "M2") {
     modoAtual = MODO_PLOT_TENSAO;
     streamPausado = false;
-    pausaTemporariaAteMs = millis() + 1200UL;
+    pausaTemporariaAteMs = millis() + 1000UL;
     Serial.println(F("\n>>> Modo M2: Plot exclusivo da Tensão (V) <<<\n"));
   } else if (upper == "M3") {
     modoAtual = MODO_PLOT_BRUTO_MV;
     streamPausado = false;
-    pausaTemporariaAteMs = millis() + 1200UL;
+    pausaTemporariaAteMs = millis() + 1000UL;
     Serial.println(F("\n>>> Modo M3: Plot Bruto em mV (V_mV e I_mV) <<<\n"));
   } else if (upper == "M4") {
     modoAtual = MODO_MONITOR_CALMO;
     streamPausado = false;
     pausaTemporariaAteMs = millis() + 800UL;
     Serial.println(F("\n>>> Modo M4: Monitor Calmo (1 linha por segundo) <<<\n"));
+  } else if (upper == "OSC") {
+    modoOscAtivo = true;
+    salvarCalibracaoNVS();
+    pausaTemporariaAteMs = millis() + 1000UL;
+    Serial.print(F("\n>>> Modo OSC ativado: "));
+    Serial.print(ciclosNaTela);
+    Serial.println(F(" ciclos suaves com trigger na tela do Plotter! <<<\n"));
+  } else if (upper == "STREAM") {
+    modoOscAtivo = false;
+    salvarCalibracaoNVS();
+    pausaTemporariaAteMs = millis() + 1000UL;
+    Serial.println(F("\n>>> Modo STREAM ativado: fluxo continuo 450 Hz (sem zoom) <<<\n"));
+  } else if (upper.startsWith("CICLOS")) {
+    int c = upper.substring(6).toInt();
+    if (c >= 1 && c <= 4) {
+      ciclosNaTela = c;
+      modoOscAtivo = true;
+      salvarCalibracaoNVS();
+      pausaTemporariaAteMs = millis() + 1000UL;
+      Serial.print(F("\n>>> Zoom ajustado para "));
+      Serial.print(ciclosNaTela);
+      Serial.println(F(" ciclo(s) na tela inteira do Plotter! <<<\n"));
+    } else {
+      Serial.println(F("\n# Uso: CICLOS 1, CICLOS 2, CICLOS 3 ou CICLOS 4 (padrao: 4)\n"));
+    }
+  } else if (upper.startsWith("HOLD")) {
+    long h = upper.substring(4).toInt();
+    if (h >= 0 && h <= 5000) {
+      holdOscMs = (uint32_t)h;
+      pausaTemporariaAteMs = millis() + 1000UL;
+      Serial.print(F("\n>>> Pausa entre quadros OSC: "));
+      Serial.print(holdOscMs);
+      Serial.println(F(" ms <<<\n"));
+    } else {
+      Serial.println(F("\n# Uso: HOLD 400 (entre 0 e 5000 ms)\n"));
+    }
   } else if (upper.startsWith("CALV")) {
     float vRef = upper.substring(4).toFloat();
     if (vRef >= 20.0f && vRef <= 400.0f) {
@@ -615,6 +811,9 @@ void executarComando(String cmd) {
     limiarRuidoIMv = 0.8f;
     autoEscalaPlot = false;
     escalaPlotI    = 1000.0f;
+    modoOscAtivo   = true;
+    ciclosNaTela   = 4;
+    holdOscMs      = 400;
     salvarCalibracaoNVS();
     Serial.println(F("\n# Parametros restaurados para o padrao.\n"));
   } else if (upper == "HELP" || upper == "?") {
@@ -626,7 +825,7 @@ void executarComando(String cmd) {
 }
 
 void calibrarTensaoComMultimetro(float vRefVolts) {
-  const int amostrasCal = AMOSTRAS_POR_CICLO * 30; // 30 ciclos = 500 ms
+  const int amostrasCal = AMOSTRAS_POR_CICLO * 30;
   int64_t sV2 = 0, sQV2 = 0;
   uint32_t tUs = micros();
 
@@ -664,7 +863,7 @@ void calibrarTensaoComMultimetro(float vRefVolts) {
 }
 
 void calibrarCorrenteComReferencia(float iRefAmps) {
-  const int amostrasCal = AMOSTRAS_POR_CICLO * 30; // 30 ciclos = 500 ms
+  const int amostrasCal = AMOSTRAS_POR_CICLO * 30;
   int64_t sI2 = 0, sQI2 = 0;
   uint32_t tUs = micros();
 
@@ -745,10 +944,11 @@ void carregarCalibracaoNVS() {
     limiarRuidoIMv = prefs.getFloat("noise_i", 0.8f);
     autoEscalaPlot = prefs.getBool("auto_isc", false);
     escalaPlotI    = prefs.getFloat("i_scale", 1000.0f);
+    modoOscAtivo   = prefs.getBool("osc_mode", true);
+    ciclosNaTela   = constrain(prefs.getInt("osc_cic", 4), 1, 4);
     prefs.end();
   } else {
     prefs.end();
-    // Importa automaticamente a calibração de tensão já realizada na Etapa 1.1, se existir
     Preferences prefsV;
     prefsV.begin("zmpt101b", true);
     fatorTensao    = prefsV.getFloat("k_cal", 0.50000f);
@@ -768,6 +968,8 @@ void salvarCalibracaoNVS() {
   prefs.putFloat("noise_i", limiarRuidoIMv);
   prefs.putBool("auto_isc", autoEscalaPlot);
   prefs.putFloat("i_scale", escalaPlotI);
+  prefs.putBool("osc_mode", modoOscAtivo);
+  prefs.putInt("osc_cic", ciclosNaTela);
   prefs.end();
 }
 
@@ -787,11 +989,12 @@ void mostrarStatus() {
   Serial.print(F("  Calibração I: k_I=")); Serial.print(fatorCorrente, 5);
   Serial.print(F(" A/mV (Voltas=")); Serial.print(voltasSct);
   Serial.print(F(") | Zona morta=")); Serial.print(limiarRuidoIMv, 2); Serial.println(F(" mV"));
-  Serial.print(F("  Plot M0 I:    "));
-  if (autoEscalaPlot) {
-    Serial.print(F("AUTO (x")); Serial.print(escalaAutoAtual, 0); Serial.println(F(")"));
+  Serial.print(F("  Plotter:      "));
+  if (modoOscAtivo) {
+    Serial.print(F("OSC Zoom (")); Serial.print(ciclosNaTela);
+    Serial.print(F(" ciclos / 500 pts | Hold=")); Serial.print(holdOscMs); Serial.println(F(" ms)"));
   } else {
-    Serial.print(F("FIXO x")); Serial.println(escalaPlotI, 0);
+    Serial.println(F("STREAM continuo (450 Hz)"));
   }
   Serial.println(F("------------------------------------------------------------------\n"));
 }
@@ -803,17 +1006,17 @@ void mostrarAjuda() {
   Serial.println(F("  M2           -> Plotter: Zoom so na Tensao (V)"));
   Serial.println(F("  M3           -> Plotter: Sinais brutos em mV (V_mV e I_mV)"));
   Serial.println(F("  M4           -> Monitor: Painel calmo 1x/segundo (V, I, S, Offsets)"));
+  Serial.println(F("  OSC / STREAM -> Modo Osciloscopio com Zoom vs Fluxo Continuo"));
+  Serial.println(F("  CICLOS 1..4  -> Quantos ciclos mostrar na tela (padrao: 4)"));
+  Serial.println(F("  HOLD 400     -> Pausa entre quadros OSC em ms (0 = continuo)"));
   Serial.println(F("  P            -> PAUSA / RETOMA a tela para digitar e ler com calma"));
   Serial.println(F("  CALV 127.8   -> Calibra Tensao com o valor do multimetro"));
-  Serial.println(F("  CALI 5.40    -> Calibra Corrente em Amperes (ex: alicate amperimetro)"));
-  Serial.println(F("  CALIMA 450   -> Calibra Corrente em miliamperes (cargas pequenas)"));
+  Serial.println(F("  CALI 5.40    -> Calibra Corrente em Amperes (alicate amperimetro)"));
+  Serial.println(F("  CALIMA 450   -> Calibra Corrente em miliamperes"));
   Serial.println(F("  VOLTAS 2     -> Calibracao teorica do SCT-013-030 (k_I = 0.030/N)"));
   Serial.println(F("  ZEROV/ZEROI  -> Calibra zona morta sem rede (V) ou sem carga (I)"));
-  Serial.println(F("  NOISEI 0     -> Ajusta zona morta da corrente em mV (0 desliga corte)"));
-  Serial.println(F("  V+ / V-      -> Ajuste fino +/-1% no ganho de Tensao"));
-  Serial.println(F("  I+ / I-      -> Ajuste fino +/-1% no ganho de Corrente"));
-  Serial.println(F("  AUTO         -> Liga/desliga auto-escala visual da corrente no M0"));
-  Serial.println(F("  ISCALE 100   -> Escala manual da corrente no M0 (padrao 1000 = mA)"));
+  Serial.println(F("  NOISEI 0     -> Ajusta zona morta da corrente em mV (0 desliga)"));
+  Serial.println(F("  AUTO / ISCALE-> Auto-escala ou escala fixa da corrente no M0"));
   Serial.println(F("  STATUS/RESET -> Mostra ou reseta os parametros salvos na NVS"));
   Serial.println(F("==================================================================\n"));
 }
