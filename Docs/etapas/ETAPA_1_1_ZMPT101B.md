@@ -106,7 +106,7 @@ O firmware dedicado da Etapa 1.1 encontra-se em [`etapa1_zmpt101b_calibracao.ino
 
 * **Amostragem contínua determinística a $1800\text{ Hz}$** ($30\text{ amostras/ciclo}$ de $60\text{ Hz}$, passo de $555\text{ }\mu\text{s}$) utilizando `analogReadMilliVolts()` (calibração de fábrica do ADC da ESP32).
 * **Modos de visualização integrados**:
-  * `M0`: **Plotter Serial** (`Ctrl+Shift+L`) — plota em tempo real a senoide instantânea `v_AC` (V) e `V_RMS` (V) a $600\text{ pontos/s}$.
+  * `M0`: **Plotter Serial** (`Ctrl+Shift+L`) — plota a senoide instantânea `v_AC` (V) e `V_RMS` (V) em **Modo Osciloscópio com Zoom (`OSC`, padrão)**: 4 ciclos sincronizados por *trigger* de subida e suavizados com interpolação *Catmull-Rom* preenchendo os 500 pontos da tela (ajustável via `CICLOS 1..4`, `HOLD <ms>` ou `STREAM` contínuo).
   * `M1`: **Plotter Serial** — plota `Sinal_mV` e `Offset_mV` para ajuste físico do trimpot.
   * `M2`: **Monitor Serial** — telemetria calma (1 leitura/s) com `V_RMS`, `V_Pico_Teorico`, `Sensor_AC`, `Offset_DC`, `Faixa [min..max mV]` e `Ganho`.
 * **Calibração interativa com persistência em Flash (NVS)**: comandos `CAL <tensao>` (ou apenas `<tensao>`, ex. `127.8`), `ZERO`, `+`/`-`, `P` (pausa a tela), `STATUS` e `RESET`.
