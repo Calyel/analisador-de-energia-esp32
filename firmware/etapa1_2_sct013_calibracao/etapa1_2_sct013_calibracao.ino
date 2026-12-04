@@ -1,7 +1,8 @@
 /*
  * ============================================================================
  * PROJETO: Analisador de Qualidade de Energia Elétrica
- * ETAPA 1.2: Corrente em Tempo Real + Calibração (SCT-013-030 + ESP32 DevKit V1)
+ * ETAPA 1.2: Corrente em Tempo Real + Calibração + Modo Osciloscópio
+ *            (SCT-013-030 + ESP32 DevKit V1)
  * ============================================================================
  *
  * SENSOR E CONDICIONAMENTO:
@@ -21,29 +22,30 @@
  *   - Pino padrão: D15 (GPIO 15 — colado no GND; evita D2 por causa do LED/boot).
  *   - Para usar ADC1 (compatível com Wi-Fi futuro): troque PIN_SCT para 34.
  *
- * ARQUITETURA DSP EM TEMPO REAL:
+ * ARQUITETURA DSP + MODO OSCILOSCÓPIO:
  *   - Amostragem contínua a 1800 Hz (30 amostras/ciclo de 60 Hz, passo de 555 us)
- *     com sobreamostragem 4x por ponto (resolução efetiva de 0,25 mV e metade
- *     do ruído térmico do ADC, essencial para cargas pequenas como lâmpada LED).
- *   - Janela deslizante exata O(1) de 6 ciclos (180 amostras = 100 ms) usando
- *     acumuladores int64_t + cálculo em double (64 bits).
+ *     com sobreamostragem 4x por ponto (0,25 mV efetivos) e janela O(1) de
+ *     6 ciclos (180 amostras = 100 ms) em int64_t + double.
+ *   - Modo OSC (PADRÃO no Plotter Serial): captura 4 ciclos sincronizados por
+ *     cruzamento por zero (Trigger) e interpola via Catmull-Rom para preencher
+ *     os 500 pontos do Plotter Serial com uma onda limpa, ampla e arredondada.
  *
  * COMANDOS VIA SERIAL (115200 baud, Nova-linha):
- *   M0         -> Plotter Serial: Onda de corrente + I_RMS em tempo real [PADRÃO]
- *   M1         -> Plotter Serial: Sinal bruto (mV) + Offset_mV (conferir 1,65 V)
- *   M2         -> Monitor Serial: Modo Amperímetro Calmo (1 leitura por segundo)
- *   P          -> Pausa / Retoma a rolagem na tela para digitar com calma
- *   VOLTAS 2   -> Define nº de voltas na garra (k_I = 0.030 / N; padrão N = 2)
- *   CAL 5.42   -> Calibra com amperímetro em Amperes (salva na NVS)
- *   CALMA 450  -> Calibra informando a corrente em miliamperes (salva na NVS)
- *   ZERO       -> Calibra zona morta com a carga desligada
- *   NOISE 0    -> Ajusta zona morta em mV_rms (0 desliga corte para cargas LED)
- *   UNIT A/MA  -> Alterna unidade do gráfico M0 entre A e mA (padrão: mA)
- *   VREDE 127  -> Define tensão nominal da rede para estimar potência (VA) no M2
- *   + / -      -> Ajuste fino de +1% ou -1% no ganho
- *   STATUS     -> Exibe parâmetros e leituras atuais
- *   RESET      -> Restaura valores padrão (N = 2 voltas)
- *   HELP       -> Lista todos os comandos
+ *   M0          -> Plotter Serial: Onda de corrente + I_RMS [PADRÃO]
+ *   M1          -> Plotter Serial: Sinal bruto (mV) + Offset_mV (~1,65 V)
+ *   M2          -> Monitor Serial: Amperímetro Calmo (1 leitura por segundo)
+ *   OSC / STREAM-> Alterna entre Modo Osciloscópio com Zoom e Fluxo Contínuo
+ *   CICLOS 1..4 -> Quantos ciclos exibir na tela do Plotter (padrão: 4)
+ *   HOLD 400    -> Pausa (ms) entre quadros OSC (0 = rolagem contínua)
+ *   P           -> Pausa / Retoma a rolagem na tela para digitar com calma
+ *   VOLTAS 2    -> Define nº de voltas na garra (k_I = 0.030 / N; padrão N = 2)
+ *   CAL 5.42    -> Calibra com amperímetro em Amperes (salva na NVS)
+ *   CALMA 450   -> Calibra informando a corrente em miliamperes (salva na NVS)
+ *   ZERO        -> Calibra zona morta com a carga desligada
+ *   NOISE 0     -> Ajusta zona morta em mV_rms (0 desliga corte para cargas LED)
+ *   UNIT A/MA   -> Alterna unidade do gráfico M0 entre A e mA (padrão: mA)
+ *   VREDE 127   -> Define tensão nominal da rede para estimar VA no M2
+ *   HELP        -> Lista todos os comandos
  * ============================================================================
  */
 
@@ -52,32 +54,30 @@
 #include <math.h>
 
 // ======================== CONFIGURAÇÃO DE HARDWARE ==========================
-// Pino D15 (GPIO 15) fica logo abaixo do GND na mesma fileira do 3V3!
-// (Para usar ADC1 compatível com Wi-Fi futuro, troque para 34)
-static const int PIN_SCT = 15;
+static const int PIN_SCT = 15; // GPIO 15 (D15 - lado do 3V3); troque para 34 p/ ADC1
 
 // ======================== PARÂMETROS DO SENSOR ==============================
-static const float SCT_CORRENTE_NOMINAL_A  = 30.0f;   // SCT-013-030 -> 30 A
-static const float SCT_TENSAO_NOMINAL_MV   = 1000.0f; // Saída nominal -> 1 V (1000 mV)
+static const float SCT_CORRENTE_NOMINAL_A  = 30.0f;
+static const float SCT_TENSAO_NOMINAL_MV   = 1000.0f;
 
 // ======================== PARÂMETROS DE AMOSTRAGEM ==========================
 static const int FREQ_REDE_HZ        = 60;
-static const int AMOSTRAS_POR_CICLO  = 30;   // 30 amostras/ciclo -> fs = 1800 Hz
+static const int AMOSTRAS_POR_CICLO  = 30;   // fs = 1800 Hz
 static const int CICLOS_JANELA       = 6;    // Janela deslizante de 6 ciclos (100 ms)
 static const int TAM_JANELA          = AMOSTRAS_POR_CICLO * CICLOS_JANELA; // 180 amostras
 static const uint32_t PASSO_US       = 1000000UL / (FREQ_REDE_HZ * AMOSTRAS_POR_CICLO); // 555 us
 
-// A cada 4 amostras (450 Hz) envia 1 ponto para o Plotter Serial em tempo real
-static const int DIVISOR_STREAM_PLOT = 4;
+static const int      PLOT_PONTOS_TELA    = 500;
+static const uint32_t OSC_PASSO_ENVIO_US  = 2200; // ~454 pontos/s
+static const int      DIVISOR_STREAM_PLOT = 4;    // 450 Hz no modo STREAM
 
-// Limites de alerta para ceifamento (clipping) em milivolts (offset esperado ~1650 mV)
 static const uint16_t MV_MIN_SEGURO  = 200;
 static const uint16_t MV_MAX_SEGURO  = 3050;
 
 // ======================== MODOS DE VISUALIZAÇÃO =============================
 enum ModoSaida {
-  MODO_ONDA_TEMPO_REAL = 0, // M0: Plotter -> Senoide i(t) + I_RMS em tempo real
-  MODO_SINAL_BRUTO_MV  = 1, // M1: Plotter -> Sinal bruto (mV) + Offset_mV (~1650 mV)
+  MODO_ONDA_TEMPO_REAL = 0, // M0: Plotter -> Senoide i(t) + I_RMS
+  MODO_SINAL_BRUTO_MV  = 1, // M1: Plotter -> Sinal bruto (mV) + Offset_mV
   MODO_AMPERIMETRO     = 2  // M2: Monitor -> Leitura calma 1x por segundo
 };
 
@@ -89,11 +89,16 @@ bool     streamPausado        = false;
 uint32_t pausaTemporariaAteMs = 0;
 
 // Parâmetros de calibração persistidos na NVS
-int   voltasSct      = 2;        // Padrão do guia: 2 voltas na garra (N = 2)
-float fatorCorrente  = 0.01500f; // A / mV -> (30 A / 1000 mV) / 2 = 0.01500 A/mV
-float limiarRuidoMv  = 0.8f;     // Zona morta (~12 mA em N=2; use NOISE 0 para cargas LED)
-float tensaoRedeRef  = 127.0f;   // Referência nominal para estimar VA no modo M2
-bool  plotEmAmperes  = false;    // false = mA (padrão), true = Amperes no M0
+int   voltasSct      = 2;
+float fatorCorrente  = 0.01500f;
+float limiarRuidoMv  = 0.8f;
+float tensaoRedeRef  = 127.0f;
+bool  plotEmAmperes  = false;
+
+// Configuração do Modo Osciloscópio (Zoom no Plotter Serial)
+bool     modoOscAtivo    = true;
+int      ciclosNaTela    = 4;
+uint32_t holdOscMs       = 400;
 
 // Buffer circular em unidades de 0,25 mV (soma de 4 leituras ADC por amostra)
 uint16_t buffer4x[TAM_JANELA];
@@ -108,6 +113,18 @@ float iRmsAmps     = 0.0f;
 float iInstAmps    = 0.0f;
 float ultimoMv     = 1650.0f;
 
+// Snapshot e estado do Osciloscópio
+float     oscBuf[TAM_JANELA];
+float     oscTriggerPos     = 1.0f;
+float     oscIrms           = 0.0f;
+float     oscOffsetMv       = 1650.0f;
+ModoSaida oscModoFrame      = MODO_ONDA_TEMPO_REAL;
+bool      oscFrameEmEnvio   = false;
+bool      oscAguardandoHold = false;
+int       oscPontoAtual     = 0;
+uint32_t  oscUltimoEnvioUs  = 0;
+uint32_t  oscFimHoldMs      = 0;
+
 uint16_t minMvRecente = 3300;
 uint16_t maxMvRecente = 0;
 
@@ -116,7 +133,6 @@ uint32_t proximoSampleUs     = 0;
 uint32_t ultimoMonitorMs     = 0;
 int      contadorDecimacao   = 0;
 
-// Buffer não-bloqueante para comandos Serial
 char cmdBuffer[48];
 int  cmdLen = 0;
 
@@ -126,6 +142,12 @@ void salvarCalibracaoNVS();
 uint16_t lerAmostra4x();
 void inicializarJanela();
 void processarAmostraTempoReal();
+void reiniciarFrameOsciloscopio();
+float catmullRom(float p0, float p1, float p2, float p3, float t);
+float avaliarSinalInterpolado(const float *buf, float pos);
+void capturarFrameOsciloscopio();
+void processarEnvioOsciloscopio();
+void enviarLinhaPlotter(ModoSaida modo, float val, float refRms, float refOffset);
 void lerSerialNaoBloqueante();
 void executarComando(String cmd);
 void calibrarComReferencia(float iRefAmps);
@@ -138,7 +160,6 @@ void setup() {
   Serial.begin(115200);
   delay(350);
 
-  // Configura resolução e atenuação global antes de iniciar o canal ADC (ESP32 Core 3.x)
   analogReadResolution(12);
   analogSetAttenuation(ADC_11db);
   analogReadMilliVolts(PIN_SCT);
@@ -151,8 +172,7 @@ void setup() {
   Serial.print(F("  SCT-013-030 EM TEMPO REAL - ESP32 DevKit V1 (GPIO "));
   Serial.print(PIN_SCT);
   Serial.println(F(")"));
-  Serial.println(F("  Comandos: M0 (Onda) | M1 (Bruto mV) | M2 (Calmo) | P (Pausa)"));
-  Serial.println(F("            VOLTAS 2 | CAL 5.42 | CALMA 450 | NOISE 0 | HELP"));
+  Serial.println(F("  Plotter: Modo OSC (4 ciclos suaves) | CICLOS 1..4 ou STREAM"));
   Serial.println(F("================================================================"));
 
   proximoSampleUs = micros();
@@ -160,10 +180,8 @@ void setup() {
 
 // ======================== LOOP PRINCIPAL ====================================
 void loop() {
-  // 1. Leitura 100% não-bloqueante de comandos enviados pelo usuário
   lerSerialNaoBloqueante();
 
-  // 2. Amostragem determinística contínua a 1800 Hz (555 us)
   uint32_t agoraUs = micros();
   if ((int32_t)(agoraUs - proximoSampleUs) >= 0) {
     proximoSampleUs += PASSO_US;
@@ -175,35 +193,24 @@ void loop() {
 
     bool emPausa = streamPausado || ((int32_t)(millis() - pausaTemporariaAteMs) < 0);
 
-    // 3. Streaming contínuo para o Plotter Serial (M0 e M1)
-    contadorDecimacao++;
-    if (contadorDecimacao >= DIVISOR_STREAM_PLOT) {
-      contadorDecimacao = 0;
-
-      if (!emPausa && Serial.availableForWrite() >= 36) {
-        if (modoAtual == MODO_ONDA_TEMPO_REAL) {
-          if (plotEmAmperes) {
-            Serial.print(F("i_A:"));
-            Serial.print(iInstAmps, 3);
-            Serial.print(F(",I_RMS_A:"));
-            Serial.println(iRmsAmps, 3);
-          } else {
-            Serial.print(F("i_mA:"));
-            Serial.print(iInstAmps * 1000.0f, 1);
-            Serial.print(F(",I_RMS:"));
-            Serial.println(iRmsAmps * 1000.0f, 1);
-          }
-        } else if (modoAtual == MODO_SINAL_BRUTO_MV) {
-          Serial.print(F("Sinal_mV:"));
-          Serial.print(ultimoMv, 1);
-          Serial.print(F(",Offset_mV:"));
-          Serial.println(offsetDcMv, 1);
-        }
+    if (!modoOscAtivo && !emPausa && modoAtual != MODO_AMPERIMETRO) {
+      contadorDecimacao++;
+      if (contadorDecimacao >= DIVISOR_STREAM_PLOT) {
+        contadorDecimacao = 0;
+        enviarLinhaPlotter(modoAtual,
+                           (modoAtual == MODO_SINAL_BRUTO_MV) ? ultimoMv : iInstAmps,
+                           iRmsAmps, offsetDcMv);
       }
     }
   }
 
-  // 4. Modo M2: Amperímetro Digital Calmo no Monitor Serial (1x por segundo)
+  if (modoOscAtivo && modoAtual != MODO_AMPERIMETRO) {
+    bool emPausa = streamPausado || ((int32_t)(millis() - pausaTemporariaAteMs) < 0);
+    if (!emPausa) {
+      processarEnvioOsciloscopio();
+    }
+  }
+
   if (modoAtual == MODO_AMPERIMETRO) {
     bool emPausa = streamPausado || ((int32_t)(millis() - pausaTemporariaAteMs) < 0);
     uint32_t agoraMs = millis();
@@ -247,11 +254,6 @@ void loop() {
 
 // ======================== NÚCLEO DSP O(1) EM TEMPO REAL =====================
 
-/**
- * Sobreamostragem 4x para o canal único do SCT-013-030:
- * - Retorna soma em unidades de 0,25 mV (resolução efetiva 4x maior).
- * - Reduz pela metade o ruído aleatório do ADC da ESP32.
- */
 uint16_t lerAmostra4x() {
   uint32_t s = analogReadMilliVolts(PIN_SCT);
   s += analogReadMilliVolts(PIN_SCT);
@@ -291,7 +293,6 @@ void processarAmostraTempoReal() {
   if (mvInt < minMvRecente) minMvRecente = mvInt;
   if (mvInt > maxMvRecente) maxMvRecente = mvInt;
 
-  // Cálculo em double (64 bits) evita perda de precisão ao subtrair offset^2 (~1650^2)
   double media4x     = (double)soma4x / (double)TAM_JANELA;
   double mediaQuad4x = (double)somaQuad4x / (double)TAM_JANELA;
   double variancia4x = mediaQuad4x - (media4x * media4x);
@@ -306,6 +307,137 @@ void processarAmostraTempoReal() {
   } else {
     iRmsAmps  = iRmsMv * fatorCorrente;
     iInstAmps = (ultimoMv - offsetDcMv) * fatorCorrente;
+  }
+}
+
+// ======================== MODO OSCILOSCÓPIO (ZOOM + TRIGGER) ================
+
+void reiniciarFrameOsciloscopio() {
+  oscFrameEmEnvio   = false;
+  oscAguardandoHold = false;
+  oscPontoAtual     = 0;
+}
+
+float catmullRom(float p0, float p1, float p2, float p3, float t) {
+  float t2 = t * t;
+  float t3 = t2 * t;
+  return 0.5f * (
+    (2.0f * p1) +
+    (-p0 + p2) * t +
+    (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t2 +
+    (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t3
+  );
+}
+
+float avaliarSinalInterpolado(const float *buf, float pos) {
+  int i1 = (int)floorf(pos);
+  float t = pos - (float)i1;
+  int i0 = (i1 > 0) ? (i1 - 1) : 0;
+  int i2 = (i1 + 1 < TAM_JANELA) ? (i1 + 1) : (TAM_JANELA - 1);
+  int i3 = (i1 + 2 < TAM_JANELA) ? (i1 + 2) : (TAM_JANELA - 1);
+  i1 = constrain(i1, 0, TAM_JANELA - 1);
+  return catmullRom(buf[i0], buf[i1], buf[i2], buf[i3], t);
+}
+
+void capturarFrameOsciloscopio() {
+  oscModoFrame = modoAtual;
+  oscIrms      = iRmsAmps;
+  oscOffsetMv  = offsetDcMv;
+  bool semSinal = (iRmsMv < limiarRuidoMv);
+
+  for (int k = 0; k < TAM_JANELA; k++) {
+    int idx = (idxJanela + k) % TAM_JANELA;
+    float mv = (float)buffer4x[idx] * 0.25f;
+    if (oscModoFrame == MODO_SINAL_BRUTO_MV) {
+      oscBuf[k] = mv;
+    } else {
+      oscBuf[k] = semSinal ? 0.0f : (mv - offsetDcMv) * fatorCorrente;
+    }
+  }
+
+  int nAmostrasPlot = ciclosNaTela * AMOSTRAS_POR_CICLO;
+  int maxSearchIdx  = TAM_JANELA - nAmostrasPlot - 3;
+  float nivelTrig   = (oscModoFrame == MODO_SINAL_BRUTO_MV) ? oscOffsetMv : 0.0f;
+
+  oscTriggerPos = 1.0f;
+  if (!semSinal) {
+    for (int i = 2; i <= maxSearchIdx; i++) {
+      float a = oscBuf[i - 1] - nivelTrig;
+      float b = oscBuf[i] - nivelTrig;
+      if (a < 0.0f && b >= 0.0f) {
+        float denom = b - a;
+        float frac  = (denom > 1e-6f) ? (-a / denom) : 0.0f;
+        oscTriggerPos = (float)(i - 1) + frac;
+        break;
+      }
+    }
+  }
+
+  oscPontoAtual     = 0;
+  oscFrameEmEnvio   = true;
+  oscAguardandoHold = false;
+  oscUltimoEnvioUs  = micros() - OSC_PASSO_ENVIO_US;
+}
+
+void processarEnvioOsciloscopio() {
+  if (oscAguardandoHold) {
+    if ((int32_t)(millis() - oscFimHoldMs) >= 0) {
+      oscAguardandoHold = false;
+      capturarFrameOsciloscopio();
+    }
+    return;
+  }
+
+  if (!oscFrameEmEnvio) {
+    capturarFrameOsciloscopio();
+  }
+
+  uint32_t agoraUs = micros();
+  if ((int32_t)(agoraUs - oscUltimoEnvioUs) < (int32_t)OSC_PASSO_ENVIO_US) {
+    return;
+  }
+  if (Serial.availableForWrite() < 40) {
+    return;
+  }
+
+  oscUltimoEnvioUs = agoraUs;
+
+  float nAmostrasPlot = (float)(ciclosNaTela * AMOSTRAS_POR_CICLO);
+  float pos = oscTriggerPos + ((float)oscPontoAtual / (float)PLOT_PONTOS_TELA) * nAmostrasPlot;
+  float valInterp = avaliarSinalInterpolado(oscBuf, pos);
+
+  enviarLinhaPlotter(oscModoFrame, valInterp, oscIrms, oscOffsetMv);
+
+  oscPontoAtual++;
+  if (oscPontoAtual >= PLOT_PONTOS_TELA) {
+    oscFrameEmEnvio = false;
+    if (holdOscMs > 0) {
+      oscAguardandoHold = true;
+      oscFimHoldMs = millis() + holdOscMs;
+    }
+  }
+}
+
+void enviarLinhaPlotter(ModoSaida modo, float val, float refRms, float refOffset) {
+  if (Serial.availableForWrite() < 36) return;
+
+  if (modo == MODO_ONDA_TEMPO_REAL) {
+    if (plotEmAmperes) {
+      Serial.print(F("i_A:"));
+      Serial.print(val, 3);
+      Serial.print(F(",I_RMS_A:"));
+      Serial.println(refRms, 3);
+    } else {
+      Serial.print(F("i_mA:"));
+      Serial.print(val * 1000.0f, 1);
+      Serial.print(F(",I_RMS:"));
+      Serial.println(refRms * 1000.0f, 1);
+    }
+  } else if (modo == MODO_SINAL_BRUTO_MV) {
+    Serial.print(F("Sinal_mV:"));
+    Serial.print(val, 1);
+    Serial.print(F(",Offset_mV:"));
+    Serial.println(refOffset, 1);
   }
 }
 
@@ -334,8 +466,8 @@ void executarComando(String cmd) {
   String upper = cmd;
   upper.toUpperCase();
 
-  // Pausa automática de 5s ao executar comando para leitura tranquila no Monitor Serial
   pausaTemporariaAteMs = millis() + 5000UL;
+  reiniciarFrameOsciloscopio();
 
   if (upper == "P" || upper == "PAUSA" || upper == "PAUSE") {
     streamPausado = !streamPausado;
@@ -352,18 +484,48 @@ void executarComando(String cmd) {
   if (upper == "M0") {
     modoAtual = MODO_ONDA_TEMPO_REAL;
     streamPausado = false;
-    pausaTemporariaAteMs = millis() + 1200UL;
+    pausaTemporariaAteMs = millis() + 1000UL;
     Serial.println(F("\n>>> Modo M0: Senoide de Corrente + I_RMS (Abra o Plotter Serial!) <<<\n"));
   } else if (upper == "M1") {
     modoAtual = MODO_SINAL_BRUTO_MV;
     streamPausado = false;
-    pausaTemporariaAteMs = millis() + 1200UL;
+    pausaTemporariaAteMs = millis() + 1000UL;
     Serial.println(F("\n>>> Modo M1: Sinal Bruto mV + Offset_mV (Conferir 1,65 V) <<<\n"));
   } else if (upper == "M2") {
     modoAtual = MODO_AMPERIMETRO;
     streamPausado = false;
     pausaTemporariaAteMs = millis() + 800UL;
     Serial.println(F("\n>>> Modo M2: Amperimetro Calmo (1 leitura por segundo) <<<\n"));
+  } else if (upper == "OSC") {
+    modoOscAtivo = true;
+    salvarCalibracaoNVS();
+    pausaTemporariaAteMs = millis() + 1000UL;
+    Serial.print(F("\n>>> Modo OSC ativado: ")); Serial.print(ciclosNaTela);
+    Serial.println(F(" ciclos suaves com trigger! <<<\n"));
+  } else if (upper == "STREAM") {
+    modoOscAtivo = false;
+    salvarCalibracaoNVS();
+    pausaTemporariaAteMs = millis() + 1000UL;
+    Serial.println(F("\n>>> Modo STREAM ativado: fluxo continuo 450 Hz <<<\n"));
+  } else if (upper.startsWith("CICLOS")) {
+    int c = upper.substring(6).toInt();
+    if (c >= 1 && c <= 4) {
+      ciclosNaTela = c;
+      modoOscAtivo = true;
+      salvarCalibracaoNVS();
+      pausaTemporariaAteMs = millis() + 1000UL;
+      Serial.print(F("\n>>> Zoom ajustado para ")); Serial.print(ciclosNaTela);
+      Serial.println(F(" ciclo(s) na tela do Plotter! <<<\n"));
+    } else {
+      Serial.println(F("\n# Uso: CICLOS 1..4 (padrao: 4)\n"));
+    }
+  } else if (upper.startsWith("HOLD")) {
+    long h = upper.substring(4).toInt();
+    if (h >= 0 && h <= 5000) {
+      holdOscMs = (uint32_t)h;
+      pausaTemporariaAteMs = millis() + 1000UL;
+      Serial.print(F("\n>>> Pausa entre quadros OSC: ")); Serial.print(holdOscMs); Serial.println(F(" ms <<<\n"));
+    }
   } else if (upper.startsWith("VOLTAS")) {
     int n = upper.substring(6).toInt();
     if (n >= 1 && n <= 30) {
@@ -449,6 +611,9 @@ void executarComando(String cmd) {
     limiarRuidoMv  = 0.8f;
     tensaoRedeRef  = 127.0f;
     plotEmAmperes  = false;
+    modoOscAtivo   = true;
+    ciclosNaTela   = 4;
+    holdOscMs      = 400;
     salvarCalibracaoNVS();
     Serial.println(F("\n# Calibracao restaurada para o padrao (N = 2 voltas, 15 A/V).\n"));
   } else if (upper == "HELP" || upper == "?") {
@@ -460,7 +625,7 @@ void executarComando(String cmd) {
 }
 
 void calibrarComReferencia(float iRefAmps) {
-  const int amostrasCal = AMOSTRAS_POR_CICLO * 30; // 30 ciclos = 500 ms
+  const int amostrasCal = AMOSTRAS_POR_CICLO * 30;
   int64_t s4 = 0, sQ4 = 0;
   uint32_t tUs = micros();
 
@@ -530,6 +695,8 @@ void carregarCalibracaoNVS() {
   limiarRuidoMv  = prefs.getFloat("noise_mv", 0.8f);
   tensaoRedeRef  = prefs.getFloat("v_rede", 127.0f);
   plotEmAmperes  = prefs.getBool("unit_a", false);
+  modoOscAtivo   = prefs.getBool("osc_mode", true);
+  ciclosNaTela   = constrain(prefs.getInt("osc_cic", 4), 1, 4);
   prefs.end();
 }
 
@@ -540,6 +707,8 @@ void salvarCalibracaoNVS() {
   prefs.putFloat("noise_mv", limiarRuidoMv);
   prefs.putFloat("v_rede", tensaoRedeRef);
   prefs.putBool("unit_a", plotEmAmperes);
+  prefs.putBool("osc_mode", modoOscAtivo);
+  prefs.putInt("osc_cic", ciclosNaTela);
   prefs.end();
 }
 
@@ -556,7 +725,13 @@ void mostrarStatus() {
   Serial.print(F("  Voltas na Garra:   ")); Serial.println(voltasSct);
   Serial.print(F("  Ganho Salvo (k_I): ")); Serial.print(fatorCorrente, 5);
   Serial.print(F(" A/mV (")); Serial.print(fatorCorrente * 1000.0f, 2); Serial.println(F(" A/V)"));
-  Serial.print(F("  Zona Morta:        ")); Serial.print(limiarRuidoMv, 2); Serial.println(F(" mV_rms"));
+  Serial.print(F("  Plotter:           "));
+  if (modoOscAtivo) {
+    Serial.print(F("OSC Zoom (")); Serial.print(ciclosNaTela);
+    Serial.print(F(" ciclos / 500 pts | Hold=")); Serial.print(holdOscMs); Serial.println(F(" ms)"));
+  } else {
+    Serial.println(F("STREAM continuo (450 Hz)"));
+  }
   Serial.println(F("----------------------------------------------------------------\n"));
 }
 
@@ -565,6 +740,9 @@ void mostrarAjuda() {
   Serial.println(F("  M0          -> Plotter: Senoide de Corrente + I_RMS (PADRAO)"));
   Serial.println(F("  M1          -> Plotter: Sinal bruto mV + Offset_mV (~1650 mV)"));
   Serial.println(F("  M2          -> Monitor: Amperimetro calmo (1 leitura por segundo)"));
+  Serial.println(F("  OSC / STREAM-> Modo Osciloscopio com Zoom vs Fluxo Continuo"));
+  Serial.println(F("  CICLOS 1..4 -> Quantos ciclos mostrar na tela (padrao: 4)"));
+  Serial.println(F("  HOLD 400    -> Pausa entre quadros OSC em ms (0 = continuo)"));
   Serial.println(F("  P           -> PAUSA / RETOMA a tela para digitar com calma"));
   Serial.println(F("  VOLTAS 2    -> Calibracao teorica por voltas na garra (padrao 2)"));
   Serial.println(F("  CAL 5.42    -> Calibra com amperimetro em Amperes (salva NVS)"));
@@ -573,8 +751,6 @@ void mostrarAjuda() {
   Serial.println(F("  NOISE 0     -> Ajusta zona morta em mV (0 desliga para LED)"));
   Serial.println(F("  UNIT A / MA -> Escolhe A ou mA no grafico M0 (padrao: mA)"));
   Serial.println(F("  VREDE 127   -> Define tensao da rede para estimar VA no M2"));
-  Serial.println(F("  + / -       -> Ajuste fino de +/-1% no ganho"));
-  Serial.println(F("  STATUS      -> Mostra parametros salvos na memoria NVS"));
-  Serial.println(F("  RESET       -> Restaura valores de fabrica (N = 2 voltas)"));
+  Serial.println(F("  STATUS/RESET-> Mostra ou restaura parametros salvos na NVS"));
   Serial.println(F("================================================================\n"));
 }
