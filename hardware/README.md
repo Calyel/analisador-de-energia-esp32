@@ -8,6 +8,6 @@ Pasta reservada para os esquemáticos, dimensionamentos e simulações do estág
 - **Integração Monofásica (Fase Única)**: Pinagem compartilhada na lateral `3V3` (`D4` e `D15`) para bancada compacta e mapeamento alternativo em `ADC1` (`GPIO 35` e `GPIO 34`) para etapas futuras com Wi-Fi. Detalhes em [`Docs/etapas/ETAPA_1_3_MONOFASICO_VI.md`](../Docs/etapas/ETAPA_1_3_MONOFASICO_VI.md).
 
 ## Próximas Etapas de Hardware (1.4 / Módulo 6)
-- Projeto e simulação dos **filtros anti-aliasing** (passa-baixas RC ativo/passivo) para atenuação de componentes acima da frequência de Nyquist.
-- Expansão multicanal para medição simultânea por **fase, neutro e terra**.
+- Projeto e simulação dos **filtros anti-aliasing** (passa-baixas RC $f_c \approx 2{,}0\text{–}2{,}5\text{ kHz}$) para atenuação acima da frequência de Nyquist ($3{,}84\text{ kHz}$).
+- Expansão trifásica para **6 canais simultâneos no `ADC1`** em ordem DMA intercalada (`GPIO 36: V_A`, `GPIO 39: I_A`, `GPIO 34: V_B`, `GPIO 35: I_B`, `GPIO 32: V_C`, `GPIO 33: I_C` — sem sensor físico no Neutro; $i_N$ calculado por Kirchhoff via software).
 - Arquivos de esquemático / simulação (LTspice / KiCad).

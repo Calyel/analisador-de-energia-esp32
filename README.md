@@ -21,7 +21,8 @@ analisador-de-energia-esp32/
 │       ├── etapa_1_2_diagnostico_sct013.png  # Evidência do 1º ensaio e diagnóstico do SCT-013-030
 │       ├── etapa_1_3_plot_duplo_vi_auto.png  # Plot simultâneo V + I (OSC + AUTO)
 │       ├── etapa_1_3_telemetria_vi_osc.png   # Pontos V e I_Esc gerados pelo modo OSC
-│       └── etapa_1_3_monitor_calmo_m4.png    # Monitor calmo M4 (V_RMS, I_RMS, S e Offsets)
+│       ├── etapa_1_3_monitor_calmo_m4.png    # Monitor calmo M4 (V_RMS, I_RMS, S e Offsets)
+│       └── esp32_devkit_v1_bancada.jpeg      # Foto da ESP32 DevKit V1 na protoboard de bancada
 ├── firmware/
 │   ├── README.md                            # Guia do firmware trifásico integrado (DSP/FFT + Wi-Fi/HTTP)
 │   ├── etapa1_zmpt101b_calibracao/
@@ -62,7 +63,7 @@ analisador-de-energia-esp32/
 | **1 — Coleta e Condicionamento** | **1.1** | Sensor de Tensão (`ZMPT101B`): condicionamento `3V3`, calibração NVS e validação | [`ETAPA_1_1_ZMPT101B.md`](Docs/etapas/ETAPA_1_1_ZMPT101B.md) | Concluída |
 | **1 — Coleta e Condicionamento** | **1.2** | Sensor de Corrente (`SCT-013-030`): polarização `1,65 V`, firmware dedicado e calibração NVS | [`ETAPA_1_2_SCT013_030.md`](Docs/etapas/ETAPA_1_2_SCT013_030.md) | Validada na Etapa 1.3 |
 | **1 — Coleta e Condicionamento** | **1.3** | Aquisição simultânea Tensão + Corrente (Monofásico): calibração NVS e plot duplo | [`ETAPA_1_3_MONOFASICO_VI.md`](Docs/etapas/ETAPA_1_3_MONOFASICO_VI.md) | Concluída e validada em bancada |
-| **1 — Coleta e Condicionamento** | **1.4** | Expansão Multicanal (Fase, Neutro, Terra) e filtro anti-aliasing | [`firmware/analisador_qee/`](firmware/README.md) | Firmware multicanal `ADC1 DMA` implementado |
+| **1 — Coleta e Condicionamento** | **1.4** | Expansão Trifásica de **6 Canais no `ADC1`** (`3V + 3I`, sem sensor físico no Neutro) e filtro anti-aliasing | [`firmware/analisador_qee/`](firmware/README.md) | Firmware multicanal `ADC1 DMA` implementado |
 | **2 — DSP (Domínio do Tempo)** | **2.1–2.3** | True RMS, Frequência ($60\text{ Hz}$), Potências ($P, Q, S$) e Fator de Potência ($FP$) | [`firmware/analisador_qee/`](firmware/README.md) | Implementado no firmware integrado |
 | **3 — Frequência e Assimetria** | **3.1–3.2** | FFT, Distorção Harmônica Total (THD) e Assimetria entre fases | [`firmware/analisador_qee/`](firmware/README.md) | Implementado (FFT 2ª–25ª ordem + Fortescue) |
 | **4 — Armazenamento** | **4.1** | Persistência histórica de dados por semanas | [`software/backend/`](software/backend/README.md) | Implementado (PostgreSQL / TimescaleDB) |

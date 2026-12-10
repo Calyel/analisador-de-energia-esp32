@@ -18,8 +18,9 @@ O objetivo deste projeto é **projetar, modelar, simular e testar um analisador 
 1. **Condicionamento e Isolação**:
    - Receber o sinal da rede elétrica com **isolação galvânica** via transformadores de medida (`ZMPT101B` e `SCT-013`).
    - Filtrar componentes de alta frequência (**filtro anti-aliasing**) e entregar o sinal condicionado aos limites do ADC da ESP32 (`0V` a `3.3V`).
-2. **Funcionalidades Exigidas**:
-   - Acompanhamento dos valores eficazes (**RMS**) por fase, neutro e terra.
+2. **Funcionalidades Exigidas e Recorte de Arquitetura (6 Canais)**:
+   - Acompanhamento dos valores eficazes (**RMS**) nas **3 fases (Fases A, B e C — 3 tensões e 3 correntes = 6 canais físicos no `ADC1`)**.
+     > **Decisão de Engenharia (Recorte de Memória / Wi-Fi):** O sensor físico dedicado ao Neutro foi removido para limitar a aquisição a **6 canais analógicos** (`GPIO 36, 39, 34, 35, 32, 33` — todos no `ADC1`). Isso garante margem de memória (Flash/RAM) e CPU na ESP32 para lidar simultaneamente com os buffers dos sensores, o processamento digital (DSP/FFT) e a pilha de envio/tratamento remoto dos dados via Wi-Fi (sem conflito com o `ADC2`). Caso necessário, a corrente instantânea de neutro em sistemas sem fuga à terra pode ser estimada via software por $i_N(t) = -(i_A(t) + i_B(t) + i_C(t))$.
    - Checagem de oscilações na **frequência padrão da rede** ($60\text{ Hz}$).
    - Cálculo de **potência ativa ($\text{kW}$)**, **reativa ($\text{kVAr}$)** e **aparente ($\text{kVA}$)**.
    - Monitoramento do **Fator de Potência ($FP$)**.
@@ -58,8 +59,9 @@ Para tornar o desenvolvimento previsível e tranquilo, o projeto foi dividido em
 - [x] **Etapa 1.3 — Aquisição Simultânea Tensão + Corrente (Monofásico — Fase Única)**:
   - Firmware implementado e compilado (`firmware/etapa1_3_monofasico_vi/etapa1_3_monofasico_vi.ino`) com amostragem simétrica (`V-I-I-V` a $1800\text{ Hz}$), calibração NVS independente (`CALV`, `CALI`, `CALIMA`, `VOLTAS`), modo Osciloscópio (`OSC`, `CICLOS 1..4`) e plotagem dupla (`M0` + `AUTO`).
   - **Validada em bancada**: leitura simultânea estável (`V_RMS ~ 131.6 V`, `I_RMS ~ 8.08 A`, `S ~ 1065 VA`) e plotagem senoidal dupla em fase registrada em `Docs/evidencias/etapa_1_3_*.png`.
-- [ ] **Etapa 1.4 — Expansão Multicanal e Filtragem Anti-Aliasing**:
-  - Dimensionamento/simulação do filtro passa-baixas e leitura dos canais de Fase, Neutro e Terra.
+- [x] **Etapa 1.4 — Expansão Trifásica (6 Canais em `ADC1`) e Filtragem Anti-Aliasing**:
+  - Expansão para **6 canais físicos** em ordem DMA intercalada (`V_A: GPIO 36`, `I_A: GPIO 39`, `V_B: GPIO 34`, `I_B: GPIO 35`, `V_C: GPIO 32`, `I_C: GPIO 33` — sem sensor físico no Neutro; $i_N$ calculado por Kirchhoff), implementada em `firmware/analisador_qee/analisador_qee.ino` (`ADC1 DMA` a `46.080 Hz`).
+  - Pendente: montagem dos 6 canais físicos com filtro passa-baixas anti-aliasing ($f_c \approx 2{,}0\text{–}2{,}5\text{ kHz}$) na bancada trifásica.
 
 ### Módulo 2: Processamento Digital de Sinais (Domínio do Tempo)
 - [ ] **Etapa 2.1 — Valores Eficazes (True RMS)**:
@@ -148,3 +150,19 @@ Para tornar o desenvolvimento previsível e tranquilo, o projeto foi dividido em
      - Divisor do `SCT-013-030` corrigido e ensaio conjunto realizado com carga de $\approx 1{,}06\text{ kVA}$ (`D4` tensão + `D15` corrente).
      - `M0` (`OSC` + `AUTO`) exibiu 4 ciclos limpos, sincronizados por trigger e proporcionais (`V` $\approx \pm 188\text{ V}$ e `I_Esc` $\approx \pm 120$), arquivado em `Docs/evidencias/etapa_1_3_plot_duplo_vi_auto.png` e `Docs/evidencias/etapa_1_3_telemetria_vi_osc.png`.
      - `M4` registrou `V_RMS` $\approx 131.6\text{ V}$, `I_RMS` $\approx 8.08\text{ A}$, `S` $\approx 1065\text{ VA}`, `Off[V:1643 I:1296 mV]` e `FaixaV[1149..2136]` / `FaixaI[427..2169]` sem ceifamento em regime permanente (`Docs/evidencias/etapa_1_3_monitor_calmo_m4.png`).
+
+### [2026-12-09] — Definição da Arquitetura Final de 6 Canais (3 Tensões + 3 Correntes em `ADC1`, sem Sensor no Neutro)
+- **O que foi feito**:
+  1. **Recorte arquitetural para 6 canais analógicos**: removido o sensor físico de corrente no Neutro para adequar o uso de memória binária/RAM e processamento da ESP32 ao volume combinado de coleta dos sensores + tratamento matemático (DSP) + pilha de comunicação/envio dos dados.
+  2. **Mapeamento 100% no `ADC1` (compatível com Wi-Fi)**:
+     - Ordem intercalada DMA (`V_A, I_A, V_B, I_B, V_C, I_C`) nos 6 pinos acessíveis do `ADC1`: `GPIO 36, 39, 34, 35, 32, 33`.
+     - Elimina qualquer dependência do `ADC2` (que conflita com o rádio Wi-Fi) e dispensa conversor ADC externo.
+
+### [2026-12-10] — Integração do PR Full-Stack (`feat/integracao-qee`) na Branch `main`
+- **O que foi feito**:
+  1. **Merge da branch `origin/feat/integracao-qee` (`feat_telhas`)** trazendo o firmware trifásico integrado (`firmware/analisador_qee/`), a arquitetura (`software/ARQUITETURA.md`), o backend Django/DRF + PostgreSQL/TimescaleDB (`software/backend/`), o dashboard web (`software/frontend/`) e a infraestrutura Docker + Nginx (`software/docker-compose.yml`).
+  2. **Ajustes pós-PR e organização**:
+     - Resolução do conflito de mesclagem no `README.md` preservando a documentação das etapas `1.1–1.3` e o recorte de 6 canais no `ADC1`.
+     - Arquivamento da foto de bancada em `Docs/evidencias/esp32_devkit_v1_bancada.jpeg`.
+     - Correção de warning de função não usada (`simulador_nome_cenario`) no modo `MODO_ADC_DMA` de `firmware/analisador_qee/analisador_qee.ino` e verificação de compilação nos modos `MODO_SIMULADO` e `MODO_ADC_DMA` para `esp32doit-devkit-v1`.
+     - Alinhamento da pinagem intercalada nos documentos de hardware (`GPIO 36/39, 34/35, 32/33`) com o contrato de `software/ARQUITETURA.md` e `firmware/analisador_qee/config.example.h`.

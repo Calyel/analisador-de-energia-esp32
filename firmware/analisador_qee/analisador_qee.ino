@@ -66,11 +66,11 @@ static const char* const NOMES_CENARIOS[NUM_CENARIOS_SIMULACAO] = {
   "Sobretensao trifasica (+9%)"
 };
 
+#if MODO_AQUISICAO == MODO_SIMULADO
+
 static const char* simulador_nome_cenario(CenarioSimulacao c) {
   return ((uint8_t)c < NUM_CENARIOS_SIMULACAO) ? NOMES_CENARIOS[c] : "Desconhecido";
 }
-
-#if MODO_AQUISICAO == MODO_SIMULADO
 
 // Perfis harmônicos (ordens 2..25) mantidos em Flash (const) — zero RAM!
 static const float HARM_V_NORM[NUM_HARMONICAS] = {
