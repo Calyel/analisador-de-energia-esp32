@@ -5,11 +5,11 @@ Implementação do backend **Django + Django REST Framework**, persistência **P
 ## Estrutura Organizada
 
 ```text
-analizador/
+software/
 ├── .env.example                 # Template versionado de variáveis de ambiente
 ├── docker-compose.yml           # Orquestração: db (TimescaleDB PG16), backend (Gunicorn), nginx
 ├── nginx/nginx.conf             # Proxy reverso (/, /api/, /admin/, /static/)
-├── frontend/index.html          # Placeholder estático até a entrega do dashboard
+├── frontend/                    # Dashboard web estático
 └── backend/
     ├── Dockerfile               # Imagem Python 3.12-slim com requirements.txt
     ├── entrypoint.sh            # Espera Postgres -> migrate -> seed_dispositivo -> collectstatic -> Gunicorn
@@ -29,7 +29,7 @@ analizador/
 
 ## Como Subir com Docker Compose (Recomendado)
 
-1. Na raiz do projeto (`analizador/`), revise o arquivo `.env` (copiado de `.env.example`):
+1. Na pasta `software/`, revise o arquivo `.env` (copiado de `.env.example`):
    ```bash
    cp .env.example .env
    ```

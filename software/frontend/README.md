@@ -37,7 +37,7 @@ frontend/
 
 ## Execução
 
-Na raiz do repositório (`analizador/`):
+Na pasta `software/`:
 
 ```bash
 docker compose up -d --build

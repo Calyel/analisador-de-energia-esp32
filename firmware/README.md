@@ -1,6 +1,8 @@
 # Firmware ESP32 — Analisador de Qualidade de Energia Elétrica (QEE)
 
-Firmware enxuto em **apenas 2 arquivos** dentro de `firmware/analisador_qee/`, pronto para abrir direto na **Arduino IDE** sem instalar bibliotecas externas, seguindo estritamente o [`ARQUITETURA.md`](../ARQUITETURA.md).
+Esta pasta reúne os sketches de calibração incremental em bancada (`etapa1_*`) e o **firmware integrado completo** em `firmware/analisador_qee/`.
+
+O firmware integrado é enxuto em **apenas 2 arquivos** dentro de `firmware/analisador_qee/`, pronto para abrir direto na **Arduino IDE** sem instalar bibliotecas externas, seguindo estritamente o [`software/ARQUITETURA.md`](../software/ARQUITETURA.md).
 
 ## Arquivos
 
