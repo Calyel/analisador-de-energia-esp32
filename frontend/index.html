@@ -1,0 +1,1262 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Analisador QEE — Qualidade de Energia Elétrica</title>
+  <meta name="description" content="Monitoramento trifásico em tempo real, análise harmônica, histórico, conformidade e relatórios automáticos de Qualidade de Energia Elétrica." />
+
+  <!-- Previne flash de tema antes do carregamento do Alpine.js -->
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('qee_theme');
+        if (saved === 'light') {
+          document.documentElement.classList.remove('dark');
+        } else {
+          document.documentElement.classList.add('dark');
+        }
+      } catch (e) {}
+    })();
+  </script>
+
+  <!-- Fontes técnicas (Inter + JetBrains Mono) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <!-- Estilos customizados (fora de /static/ para evitar colisão com Nginx/Django) -->
+  <link rel="stylesheet" href="css/styles.css" />
+
+  <!-- Apache ECharts + módulos da aplicação + Alpine.js (ordem estrita com defer) -->
+  <script defer src="https://cdn.jsdelivr.net/npm/echarts@5.6.0/dist/echarts.min.js"></script>
+  <script defer src="js/api.js"></script>
+  <script defer src="js/formatters.js"></script>
+  <script defer src="js/charts.js"></script>
+  <script defer src="js/app.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js"></script>
+</head>
+
+<body
+  x-data="qeeDashboard"
+  x-init="init()"
+  class="min-h-screen flex flex-col selection:bg-sky-500/30 selection:text-sky-200"
+>
+  <!-- ====================================================================== -->
+  <!-- TOPBAR & NAVEGAÇÃO                                                     -->
+  <!-- ====================================================================== -->
+  <header class="sticky top-0 z-30 border-b border-slate-200/80 dark:border-slate-800/90 qee-header backdrop-blur-md tech-grid-bg">
+    <div class="max-w-[1400px] mx-auto px-4 sm:px-6">
+      <div class="py-3 flex flex-wrap items-center justify-between gap-3">
+        <!-- Marca -->
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-500 to-cyan-600 flex items-center justify-center shadow-lg shadow-sky-500/20 shrink-0">
+            <svg class="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 12h3l2.5-7 4 14 3.5-10 2 3h5" />
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <h1 class="text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 truncate">
+              Analisador QEE
+            </h1>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              Qualidade de Energia Elétrica
+            </p>
+          </div>
+        </div>
+
+        <!-- Controles essenciais -->
+        <div class="flex flex-wrap items-center gap-2">
+          <!-- Seletor de Dispositivo -->
+          <div class="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-lg px-2.5 py-1.5">
+            <span
+              class="w-2 h-2 rounded-full shrink-0"
+              :class="atual && atual.online ? 'bg-emerald-400' : (selectedDevice && selectedDevice.online ? 'bg-emerald-400' : 'bg-slate-400')"
+            ></span>
+            <label for="device-select" class="sr-only">Dispositivo</label>
+            <select
+              id="device-select"
+              x-model="selectedDeviceId"
+              @change="onDeviceChange()"
+              :disabled="dispositivosLoading || dispositivos.length === 0"
+              class="bg-transparent text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-100 focus:outline-none pr-1 max-w-[220px] sm:max-w-[280px] truncate cursor-pointer"
+            >
+              <template x-if="dispositivosLoading">
+                <option value="">Carregando...</option>
+              </template>
+              <template x-if="!dispositivosLoading && dispositivos.length === 0">
+                <option value="">Nenhum dispositivo</option>
+              </template>
+              <template x-for="d in dispositivos" :key="d.device_id">
+                <option :value="d.device_id" x-text="d.nome" class="bg-white dark:bg-slate-900"></option>
+              </template>
+            </select>
+          </div>
+
+          <!-- Status Online/Offline + Hora da última leitura -->
+          <div
+            x-cloak
+            x-show="selectedDeviceId"
+            class="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs font-medium"
+            :class="atual && atual.online
+              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-400'
+              : (semMedicoes
+                ? 'bg-slate-500/10 border-slate-500/30 text-slate-600 dark:text-slate-300'
+                : 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-400')"
+          >
+            <template x-if="atual && atual.online && !pollingPaused">
+              <span class="live-dot text-emerald-400"><span></span></span>
+            </template>
+            <template x-if="!(atual && atual.online && !pollingPaused)">
+              <span class="w-2 h-2 rounded-full" :class="atual && atual.online ? 'bg-emerald-400' : (semMedicoes ? 'bg-slate-400' : 'bg-rose-500')"></span>
+            </template>
+            <span x-text="atual ? (atual.online ? 'Online' : 'Offline') : (semMedicoes ? 'Aguardando' : 'Sem sinal')"></span>
+            <span
+              x-show="atual"
+              class="hidden sm:inline font-mono-num text-[11px] opacity-80 border-l border-current/25 pl-2"
+              x-text="atual ? fmt.fmtTimeLocal(atual.timestamp, true) : ''"
+            ></span>
+          </div>
+
+          <!-- Pausar / Retomar atualização -->
+          <button
+            type="button"
+            @click="togglePolling()"
+            class="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-100 dark:bg-slate-900 text-xs font-semibold flex items-center gap-1.5 transition hover:bg-slate-200/70 dark:hover:bg-slate-800"
+            :class="pollingPaused ? 'text-amber-600 dark:text-amber-400' : 'text-slate-700 dark:text-slate-200'"
+            :title="pollingPaused ? 'Retomar atualização em tempo real' : 'Pausar atualização em tempo real'"
+          >
+            <svg x-show="!pollingPaused" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <rect x="6" y="4" width="4" height="16" rx="1" />
+              <rect x="14" y="4" width="4" height="16" rx="1" />
+            </svg>
+            <svg x-show="pollingPaused" x-cloak class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M6 4l15 8-15 8V4z" />
+            </svg>
+            <span class="hidden sm:inline" x-text="pollingPaused ? 'Pausado' : 'Ao vivo'"></span>
+          </button>
+
+          <!-- Alternar Tema Claro / Escuro -->
+          <button
+            type="button"
+            @click="toggleTheme()"
+            class="p-2 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition"
+            :title="darkMode ? 'Tema claro' : 'Tema escuro'"
+            aria-label="Alternar tema claro/escuro"
+          >
+            <svg x-show="darkMode" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+            </svg>
+            <svg x-show="!darkMode" x-cloak class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Abas Principais -->
+      <nav class="flex items-center gap-1 overflow-x-auto -mb-px" aria-label="Visões do dashboard">
+        <button
+          type="button"
+          @click="setTab('realtime')"
+          class="px-3.5 py-2.5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap flex items-center gap-2 transition"
+          :class="activeTab === 'realtime'
+            ? 'border-sky-500 text-sky-600 dark:text-sky-400'
+            : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'"
+        >
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+          </svg>
+          <span>Tempo Real</span>
+        </button>
+
+        <button
+          type="button"
+          @click="setTab('harmonics')"
+          class="px-3.5 py-2.5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap flex items-center gap-2 transition"
+          :class="activeTab === 'harmonics'
+            ? 'border-sky-500 text-sky-600 dark:text-sky-400'
+            : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'"
+        >
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="4" y1="20" x2="4" y2="10" />
+            <line x1="9" y1="20" x2="9" y2="4" />
+            <line x1="14" y1="20" x2="14" y2="12" />
+            <line x1="19" y1="20" x2="19" y2="7" />
+          </svg>
+          <span>Harmônicos</span>
+        </button>
+
+        <button
+          type="button"
+          @click="setTab('history')"
+          class="px-3.5 py-2.5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap flex items-center gap-2 transition"
+          :class="activeTab === 'history'
+            ? 'border-sky-500 text-sky-600 dark:text-sky-400'
+            : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'"
+        >
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="9" />
+            <polyline points="12 7 12 12 15 15" />
+          </svg>
+          <span>Histórico</span>
+        </button>
+
+        <button
+          type="button"
+          @click="setTab('compliance')"
+          class="px-3.5 py-2.5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap flex items-center gap-2 transition"
+          :class="activeTab === 'compliance'
+            ? 'border-sky-500 text-sky-600 dark:text-sky-400'
+            : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'"
+        >
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M9 11l3 3L22 4" />
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+          </svg>
+          <span>Conformidade &amp; Relatórios</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- ====================================================================== -->
+  <!-- CONTEÚDO PRINCIPAL                                                     -->
+  <!-- ====================================================================== -->
+  <main class="flex-1 max-w-[1400px] w-full mx-auto px-4 sm:px-6 py-5 space-y-5">
+
+    <!-- Erro de conexão inicial -->
+    <div
+      x-cloak
+      x-show="dispositivosError"
+      class="qee-card p-4 border-rose-500/40 bg-rose-500/10 flex flex-wrap items-center justify-between gap-3"
+    >
+      <span class="text-sm text-rose-700 dark:text-rose-300" x-text="dispositivosError"></span>
+      <button
+        type="button"
+        @click="loadDispositivos()"
+        class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white transition"
+      >
+        Tentar novamente
+      </button>
+    </div>
+
+    <!-- Nenhum dispositivo cadastrado -->
+    <div
+      x-cloak
+      x-show="!dispositivosLoading && !dispositivosError && dispositivos.length === 0"
+      class="qee-card p-8 text-center max-w-lg mx-auto my-10"
+    >
+      <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">Nenhum dispositivo encontrado</h2>
+      <p class="text-sm text-slate-600 dark:text-slate-400 mt-1.5">
+        Cadastre um dispositivo no servidor para iniciar o monitoramento.
+      </p>
+    </div>
+
+    <!-- ==================================================================== -->
+    <!-- ABA 1: TEMPO REAL                                                    -->
+    <!-- ==================================================================== -->
+    <section x-cloak x-show="activeTab === 'realtime' && selectedDeviceId" class="space-y-5">
+
+      <!-- Falha momentânea de rede -->
+      <div
+        x-show="liveError"
+        class="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 flex items-center justify-between gap-3 text-xs sm:text-sm text-amber-800 dark:text-amber-300"
+      >
+        <span x-text="liveError"></span>
+        <button type="button" @click="fetchAtual()" class="font-semibold underline hover:no-underline">Atualizar</button>
+      </div>
+
+      <!-- Aguardando primeira medição -->
+      <div
+        x-show="!atualLoading && semMedicoes"
+        class="qee-card p-8 text-center max-w-xl mx-auto"
+      >
+        <h2 class="text-base font-bold text-slate-900 dark:text-slate-100">Aguardando medições</h2>
+        <p class="text-sm text-slate-600 dark:text-slate-400 mt-1.5">
+          Os valores em tempo real serão exibidos automaticamente assim que o dispositivo iniciar o envio dos dados.
+        </p>
+      </div>
+
+      <!-- Skeleton de carregamento -->
+      <div x-show="atualLoading && !atual && !semMedicoes" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <template x-for="n in 4" :key="n">
+          <div class="qee-card p-5 animate-pulse space-y-3">
+            <div class="h-3 w-24 rounded bg-slate-300 dark:bg-slate-700"></div>
+            <div class="h-8 w-36 rounded bg-slate-300 dark:bg-slate-700"></div>
+            <div class="h-3 w-40 rounded bg-slate-200 dark:bg-slate-800"></div>
+          </div>
+        </template>
+      </div>
+
+      <!-- Painel Tempo Real -->
+      <div x-show="atual" class="space-y-5">
+
+        <!-- 1. KPIs Principais: Frequência, Potências, Fator de Potência, Assimetria -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <!-- Frequência -->
+          <div class="qee-card p-4 sm:p-5 flex flex-col justify-between">
+            <div class="flex items-start justify-between gap-2">
+              <p class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Frequência da Rede
+              </p>
+              <span
+                class="px-2 py-0.5 rounded-full text-[11px] font-semibold border"
+                :class="fmt.statusBadgeClasses(atual ? fmt.evalFreqStatus(atual.frequencia_hz, limites) : 'neutral')"
+                x-text="fmt.statusLabel(atual ? fmt.evalFreqStatus(atual.frequencia_hz, limites) : 'neutral')"
+              ></span>
+            </div>
+            <div class="mt-3 flex items-baseline gap-2">
+              <span class="text-3xl sm:text-4xl font-bold font-mono-num text-slate-900 dark:text-white" x-text="atual ? fmt.fmtNum(atual.frequencia_hz, 2) : '—'"></span>
+              <span class="text-sm font-semibold text-slate-500 dark:text-slate-400">Hz</span>
+            </div>
+            <div class="mt-3 pt-2.5 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+              <span>Faixa nominal</span>
+              <span class="font-mono-num font-medium" x-text="limites ? (fmt.fmtNum(limites.frequencia_min_hz, 2) + ' – ' + fmt.fmtNum(limites.frequencia_max_hz, 2) + ' Hz') : '59,50 – 60,50 Hz'"></span>
+            </div>
+          </div>
+
+          <!-- Potências Totais (P / Q / S) -->
+          <div class="qee-card p-4 sm:p-5 flex flex-col justify-between">
+            <div class="flex items-start justify-between gap-2">
+              <p class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Potência Ativa Total (P)
+              </p>
+              <span
+                class="px-2 py-0.5 rounded-full text-[11px] font-semibold border"
+                :class="atual && fmt.fpNatureza(atual.totais.q_kvar, atual.totais.fp).kind === 'capacitive'
+                  ? 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-400 border-cyan-500/30'
+                  : (atual && fmt.fpNatureza(atual.totais.q_kvar, atual.totais.fp).kind === 'inductive'
+                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30'
+                    : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30')"
+                x-text="atual ? fmt.fpNatureza(atual.totais.q_kvar, atual.totais.fp).label : '—'"
+              ></span>
+            </div>
+            <div class="mt-3 flex items-baseline gap-2">
+              <span class="text-3xl sm:text-4xl font-bold font-mono-num text-sky-600 dark:text-sky-400" x-text="atual ? fmt.fmtNum(atual.totais.p_kw, 3) : '—'"></span>
+              <span class="text-sm font-semibold text-slate-500 dark:text-slate-400">kW</span>
+            </div>
+            <div class="mt-3 pt-2.5 border-t border-slate-200/70 dark:border-slate-800 grid grid-cols-2 gap-2 text-xs">
+              <div>
+                <span class="text-slate-500 dark:text-slate-400 block text-[11px]">Reativa (Q)</span>
+                <span class="font-mono-num font-semibold text-slate-800 dark:text-slate-100" x-text="atual ? (fmt.fmtSigned(atual.totais.q_kvar, 3) + ' kVAR') : '—'"></span>
+              </div>
+              <div class="text-right">
+                <span class="text-slate-500 dark:text-slate-400 block text-[11px]">Aparente (S)</span>
+                <span class="font-mono-num font-semibold text-slate-800 dark:text-slate-100" x-text="atual ? (fmt.fmtNum(atual.totais.s_kva, 3) + ' kVA') : '—'"></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Gauge Fator de Potência -->
+          <div class="qee-card p-4 sm:px-5 sm:py-3.5 flex flex-col justify-between">
+            <div class="flex items-center justify-between gap-2">
+              <p class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Fator de Potência
+              </p>
+              <span class="text-[11px] font-mono-num text-slate-500 dark:text-slate-400" x-text="'Mín ≥ ' + (limites ? fmt.fmtNum(limites.fp_min, 2) : '0,92')"></span>
+            </div>
+            <div id="chart-fp-gauge" class="chart-box h-[126px] -my-1"></div>
+          </div>
+
+          <!-- Assimetria entre Fases -->
+          <div class="qee-card p-4 sm:p-5 flex flex-col justify-between">
+            <div class="flex items-start justify-between gap-2">
+              <p class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Assimetria de Tensão
+              </p>
+              <span
+                class="px-2 py-0.5 rounded-full text-[11px] font-semibold border"
+                :class="fmt.statusBadgeClasses(atual ? fmt.evalUpperBoundStatus(atual.totais.assimetria_v_pct, limites ? limites.assimetria_v_max_pct : 3.0) : 'neutral')"
+                x-text="fmt.statusLabel(atual ? fmt.evalUpperBoundStatus(atual.totais.assimetria_v_pct, limites ? limites.assimetria_v_max_pct : 3.0) : 'neutral')"
+              ></span>
+            </div>
+            <div class="mt-3 flex items-baseline gap-2">
+              <span class="text-3xl sm:text-4xl font-bold font-mono-num text-slate-900 dark:text-white" x-text="atual ? fmt.fmtNum(atual.totais.assimetria_v_pct, 2) : '—'"></span>
+              <span class="text-sm font-semibold text-slate-500 dark:text-slate-400">%</span>
+            </div>
+            <div class="mt-3 pt-2.5 border-t border-slate-200/70 dark:border-slate-800 grid grid-cols-2 gap-2 text-xs">
+              <div>
+                <span class="text-slate-500 dark:text-slate-400 block text-[11px]">Assimetria I</span>
+                <span class="font-mono-num font-semibold text-slate-800 dark:text-slate-100" x-text="atual ? (fmt.fmtNum(atual.totais.assimetria_i_pct, 2) + '%') : '—'"></span>
+              </div>
+              <div class="text-right">
+                <span class="text-slate-500 dark:text-slate-400 block text-[11px]">Limite V</span>
+                <span class="font-mono-num font-semibold text-slate-600 dark:text-slate-300" x-text="'≤ ' + (limites ? fmt.fmtNum(limites.assimetria_v_max_pct, 1) : '3,0') + '%'"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. Grandezas por Fase (A, B, C) -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <template x-for="ph in phaseCards" :key="ph.key">
+            <div class="qee-card p-4 sm:p-5" :class="ph.accent">
+              <div class="flex items-center justify-between gap-2 mb-3">
+                <div class="flex items-center gap-2">
+                  <span class="w-2.5 h-2.5 rounded-full" :class="ph.dot"></span>
+                  <h2 class="text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100" x-text="ph.label"></h2>
+                </div>
+                <span
+                  class="px-2 py-0.5 rounded-full text-[11px] font-semibold border"
+                  :class="fmt.statusBadgeClasses(fmt.evalVoltageStatus(ph.data.v_rms, limites))"
+                  x-text="fmt.statusLabel(fmt.evalVoltageStatus(ph.data.v_rms, limites))"
+                ></span>
+              </div>
+
+              <!-- Tensão RMS & Corrente RMS -->
+              <div class="grid grid-cols-2 gap-3 pb-3.5 border-b border-slate-200/70 dark:border-slate-800">
+                <div>
+                  <span class="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 block">Tensão RMS</span>
+                  <div class="flex items-baseline gap-1 mt-0.5">
+                    <span class="text-2xl sm:text-[26px] font-bold font-mono-num text-slate-900 dark:text-white" x-text="fmt.fmtNum(ph.data.v_rms, 1)"></span>
+                    <span class="text-xs font-semibold text-slate-500">V</span>
+                  </div>
+                </div>
+                <div class="text-right">
+                  <span class="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 block">Corrente RMS</span>
+                  <div class="flex items-baseline justify-end gap-1 mt-0.5">
+                    <span class="text-2xl sm:text-[26px] font-bold font-mono-num" :class="ph.text" x-text="fmt.fmtNum(ph.data.i_rms, 2)"></span>
+                    <span class="text-xs font-semibold text-slate-500">A</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Barra de faixa nominal de tensão -->
+              <div x-show="limites" class="mt-3 mb-3.5">
+                <div class="flex justify-between text-[10px] font-mono-num text-slate-500 mb-1">
+                  <span x-text="limites ? (fmt.fmtNum(limites.tensao_min_v, 1) + ' V') : ''"></span>
+                  <span x-text="limites ? (fmt.fmtNum(limites.tensao_nominal_v, 0) + ' V') : ''"></span>
+                  <span x-text="limites ? (fmt.fmtNum(limites.tensao_max_v, 1) + ' V') : ''"></span>
+                </div>
+                <div class="relative h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                  <div class="absolute inset-y-0 left-[16.7%] right-[16.7%] bg-emerald-500/25"></div>
+                  <div
+                    class="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full border-2 border-white dark:border-slate-900 bar-smooth"
+                    :class="fmt.evalVoltageStatus(ph.data.v_rms, limites) === 'alert' ? 'bg-rose-500' : 'bg-sky-400'"
+                    :style="'left: ' + fmt.voltageBarPercent(ph.data.v_rms, limites) + '%'"
+                  ></div>
+                </div>
+              </div>
+
+              <!-- Potências, FP e THD da fase -->
+              <div class="grid grid-cols-3 gap-2 text-xs">
+                <div class="qee-card-elevated px-2.5 py-2">
+                  <span class="text-[10px] text-slate-500 dark:text-slate-400 block">Ativa (P)</span>
+                  <span class="font-mono-num font-semibold text-slate-800 dark:text-slate-100" x-text="fmt.fmtNum(ph.data.p_kw, 3) + ' kW'"></span>
+                </div>
+                <div class="qee-card-elevated px-2.5 py-2">
+                  <span class="text-[10px] text-slate-500 dark:text-slate-400 block">Reativa (Q)</span>
+                  <span class="font-mono-num font-semibold text-slate-800 dark:text-slate-100" x-text="fmt.fmtSigned(ph.data.q_kvar, 3) + ' kVAR'"></span>
+                </div>
+                <div class="qee-card-elevated px-2.5 py-2">
+                  <span class="text-[10px] text-slate-500 dark:text-slate-400 block">Aparente (S)</span>
+                  <span class="font-mono-num font-semibold text-slate-800 dark:text-slate-100" x-text="fmt.fmtNum(ph.data.s_kva, 3) + ' kVA'"></span>
+                </div>
+                <div class="qee-card-elevated px-2.5 py-2">
+                  <span class="text-[10px] text-slate-500 dark:text-slate-400 block">Fator de Pot.</span>
+                  <span class="font-mono-num font-semibold text-slate-800 dark:text-slate-100" x-text="fmt.fmtNum(ph.data.fp, 3) + ' ' + fmt.fpNatureza(ph.data.q_kvar, ph.data.fp).short"></span>
+                </div>
+                <div class="qee-card-elevated px-2.5 py-2">
+                  <span class="text-[10px] text-slate-500 dark:text-slate-400 block">THD Tensão</span>
+                  <span
+                    class="font-mono-num font-semibold"
+                    :class="fmt.evalUpperBoundStatus(ph.data.thd_v_pct, limites ? limites.thd_v_max_pct : 8) === 'alert' ? 'text-rose-500' : 'text-slate-800 dark:text-slate-100'"
+                    x-text="fmt.fmtNum(ph.data.thd_v_pct, 1) + '%'"
+                  ></span>
+                </div>
+                <div class="qee-card-elevated px-2.5 py-2">
+                  <span class="text-[10px] text-slate-500 dark:text-slate-400 block">THD Corrente</span>
+                  <span
+                    class="font-mono-num font-semibold"
+                    :class="fmt.evalUpperBoundStatus(ph.data.thd_i_pct, limites ? limites.thd_i_max_pct : 15, ph.data.i_rms >= 0.05) === 'alert' ? 'text-rose-500' : 'text-slate-800 dark:text-slate-100'"
+                    x-text="fmt.fmtNum(ph.data.thd_i_pct, 1) + '%'"
+                  ></span>
+                </div>
+              </div>
+            </div>
+          </template>
+        </div>
+
+        <!-- 3. Neutro e Terra -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <!-- Neutro -->
+          <div class="qee-card p-4 flex flex-wrap items-center justify-between gap-3 phase-accent-n">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center font-mono-num font-bold text-sm shrink-0">
+                I<sub>N</sub>
+              </div>
+              <div>
+                <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">Condutor Neutro</h3>
+                <p class="text-[11px] text-slate-500 dark:text-slate-400">Corrente eficaz (RMS)</p>
+              </div>
+            </div>
+            <div class="flex items-baseline gap-1.5">
+              <span class="text-2xl sm:text-3xl font-bold font-mono-num text-emerald-600 dark:text-emerald-400" x-text="atual ? fmt.fmtNum(atual.neutro.i_rms, 2) : '—'"></span>
+              <span class="text-xs font-semibold text-slate-500">A RMS</span>
+            </div>
+          </div>
+
+          <!-- Terra (PE) -->
+          <div class="qee-card p-4 flex flex-wrap items-center justify-between gap-3 border-t-[3px] border-t-slate-400 dark:border-t-slate-600">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-xl bg-slate-500/15 text-slate-500 dark:text-slate-400 flex items-center justify-center font-mono-num font-bold text-sm shrink-0">
+                PE
+              </div>
+              <div>
+                <div class="flex items-center gap-2">
+                  <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">Terra (PE)</h3>
+                  <span
+                    x-show="atual && atual.terra.v_rms === null && atual.terra.i_rms === null"
+                    class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-500/15 text-slate-500 dark:text-slate-400"
+                  >
+                    Não medido
+                  </span>
+                </div>
+                <p class="text-[11px] text-slate-500 dark:text-slate-400">Tensão neutro-terra e corrente de terra</p>
+              </div>
+            </div>
+            <div class="flex items-center gap-5 text-right font-mono-num">
+              <div>
+                <span class="text-[10px] text-slate-500 block">V<sub>N-PE</sub></span>
+                <span class="text-base font-semibold text-slate-700 dark:text-slate-300" x-text="atual && atual.terra.v_rms !== null ? (fmt.fmtNum(atual.terra.v_rms, 2) + ' V') : '—'"></span>
+              </div>
+              <div>
+                <span class="text-[10px] text-slate-500 block">I<sub>PE</sub></span>
+                <span class="text-base font-semibold text-slate-700 dark:text-slate-300" x-text="atual && atual.terra.i_rms !== null ? (fmt.fmtNum(atual.terra.i_rms, 2) + ' A') : '—'"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4. Forma de Onda + Diagrama Fasorial Trifásico -->
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-4">
+          <!-- Forma de Onda (7 cols) -->
+          <div class="qee-card p-4 sm:p-5 xl:col-span-7 flex flex-col">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div>
+                <h2 class="text-sm font-bold text-slate-900 dark:text-slate-100">Forma de Onda</h2>
+                <p class="text-[11px] text-slate-500 dark:text-slate-400">Tensão e corrente instantâneas</p>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1.5" x-show="hasWaveformData(activeWaveform)">
+                <template x-for="ch in availableOscChannels()" :key="ch.key">
+                  <button
+                    type="button"
+                    @click="toggleOscChannel(ch.key)"
+                    class="px-2 py-1 rounded-md text-[11px] font-mono-num font-semibold border transition flex items-center gap-1.5"
+                    :class="oscChannels[ch.key]
+                      ? 'bg-slate-900/5 dark:bg-slate-800 border-slate-300 dark:border-slate-600 text-slate-900 dark:text-white'
+                      : 'border-transparent text-slate-400 opacity-60 hover:opacity-100'"
+                  >
+                    <span class="w-2 h-2 rounded-full" :style="'background:' + ch.color"></span>
+                    <span x-text="ch.label"></span>
+                  </button>
+                </template>
+                <button
+                  type="button"
+                  @click="toggleOscFreeze()"
+                  class="px-2.5 py-1 rounded-md text-[11px] font-semibold border transition"
+                  :class="oscFrozen
+                    ? 'bg-amber-500/20 border-amber-500/40 text-amber-700 dark:text-amber-300'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'"
+                >
+                  <span x-text="oscFrozen ? 'Congelado' : 'Congelar'"></span>
+                </button>
+              </div>
+            </div>
+
+            <div x-show="hasWaveformData(activeWaveform)" id="chart-oscilloscope" class="chart-box h-[300px]"></div>
+
+            <div
+              x-show="!hasWaveformData(activeWaveform)"
+              class="h-[300px] rounded-xl border border-dashed border-slate-300 dark:border-slate-700 flex flex-col items-center justify-center text-center px-6"
+            >
+              <p class="text-sm font-medium text-slate-600 dark:text-slate-300">Forma de onda indisponível no momento</p>
+            </div>
+          </div>
+
+          <!-- Diagrama Fasorial (5 cols) -->
+          <div class="qee-card p-4 sm:p-5 xl:col-span-5 flex flex-col">
+            <div class="mb-2">
+              <h2 class="text-sm font-bold text-slate-900 dark:text-slate-100">Diagrama Fasorial Trifásico</h2>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400">Tensões (sólido) e correntes (tracejado)</p>
+            </div>
+
+            <div id="chart-phasor" class="chart-box h-[256px]"></div>
+
+            <div class="grid grid-cols-3 gap-2 pt-2.5 border-t border-slate-200/70 dark:border-slate-800 text-center text-[11px]">
+              <div>
+                <span class="text-amber-500 font-semibold block">Fase A</span>
+                <span class="font-mono-num text-slate-700 dark:text-slate-300" x-text="atual ? ('∠V ' + fmt.fmtAngle(atual.fases.a.angulo_v_deg)) : '—'"></span>
+              </div>
+              <div>
+                <span class="text-cyan-500 font-semibold block">Fase B</span>
+                <span class="font-mono-num text-slate-700 dark:text-slate-300" x-text="atual ? ('∠V ' + fmt.fmtAngle(atual.fases.b.angulo_v_deg)) : '—'"></span>
+              </div>
+              <div>
+                <span class="text-purple-500 font-semibold block">Fase C</span>
+                <span class="font-mono-num text-slate-700 dark:text-slate-300" x-text="atual ? ('∠V ' + fmt.fmtAngle(atual.fases.c.angulo_v_deg)) : '—'"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================================================================== -->
+    <!-- ABA 2: HARMÔNICOS (2ª a 25ª ORDEM + THD)                             -->
+    <!-- ==================================================================== -->
+    <section x-cloak x-show="activeTab === 'harmonics' && selectedDeviceId" class="space-y-5">
+
+      <div x-show="!atual" class="qee-card p-8 text-center">
+        <p class="text-sm text-slate-600 dark:text-slate-400">Aguardando leituras para exibir a análise harmônica.</p>
+      </div>
+
+      <div x-show="atual" class="space-y-5">
+        <!-- Resumo de THD por fase (Tensão e Corrente) -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <!-- THD Tensão -->
+          <div class="qee-card p-4 sm:p-5">
+            <div class="flex items-center justify-between mb-3">
+              <h2 class="text-sm font-bold text-slate-900 dark:text-slate-100">THD de Tensão</h2>
+              <span class="text-xs font-mono-num text-slate-500 dark:text-slate-400" x-text="'Limite ≤ ' + (limites ? fmt.fmtNum(limites.thd_v_max_pct, 1) : '8,0') + '%'"></span>
+            </div>
+            <div class="grid grid-cols-3 gap-3">
+              <template x-for="ph in phaseCards" :key="'thdv-' + ph.key">
+                <div class="qee-card-elevated p-3 text-center">
+                  <div class="flex items-center justify-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    <span class="w-2 h-2 rounded-full" :class="ph.dot"></span>
+                    <span x-text="ph.label"></span>
+                  </div>
+                  <div
+                    class="text-2xl font-bold font-mono-num mt-1.5"
+                    :class="fmt.evalUpperBoundStatus(ph.data.thd_v_pct, limites ? limites.thd_v_max_pct : 8) === 'alert' ? 'text-rose-500' : 'text-slate-900 dark:text-white'"
+                    x-text="fmt.fmtNum(ph.data.thd_v_pct, 2) + '%'"
+                  ></div>
+                  <span
+                    class="inline-block mt-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold border"
+                    :class="fmt.statusBadgeClasses(fmt.evalUpperBoundStatus(ph.data.thd_v_pct, limites ? limites.thd_v_max_pct : 8))"
+                    x-text="fmt.statusLabel(fmt.evalUpperBoundStatus(ph.data.thd_v_pct, limites ? limites.thd_v_max_pct : 8))"
+                  ></span>
+                </div>
+              </template>
+            </div>
+          </div>
+
+          <!-- THD Corrente -->
+          <div class="qee-card p-4 sm:p-5">
+            <div class="flex items-center justify-between mb-3">
+              <h2 class="text-sm font-bold text-slate-900 dark:text-slate-100">THD de Corrente</h2>
+              <span class="text-xs font-mono-num text-slate-500 dark:text-slate-400" x-text="'Limite ≤ ' + (limites ? fmt.fmtNum(limites.thd_i_max_pct, 1) : '15,0') + '%'"></span>
+            </div>
+            <div class="grid grid-cols-3 gap-3">
+              <template x-for="ph in phaseCards" :key="'thdi-' + ph.key">
+                <div class="qee-card-elevated p-3 text-center">
+                  <div class="flex items-center justify-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    <span class="w-2 h-2 rounded-full" :class="ph.dot"></span>
+                    <span x-text="ph.label"></span>
+                  </div>
+                  <div
+                    class="text-2xl font-bold font-mono-num mt-1.5"
+                    :class="fmt.evalUpperBoundStatus(ph.data.thd_i_pct, limites ? limites.thd_i_max_pct : 15, ph.data.i_rms >= 0.05) === 'alert' ? 'text-rose-500' : 'text-slate-900 dark:text-white'"
+                    x-text="fmt.fmtNum(ph.data.thd_i_pct, 2) + '%'"
+                  ></div>
+                  <span
+                    class="inline-block mt-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold border"
+                    :class="fmt.statusBadgeClasses(fmt.evalUpperBoundStatus(ph.data.thd_i_pct, limites ? limites.thd_i_max_pct : 15, ph.data.i_rms >= 0.05))"
+                    x-text="ph.data.i_rms < 0.05 ? 'Sem carga' : fmt.statusLabel(fmt.evalUpperBoundStatus(ph.data.thd_i_pct, limites ? limites.thd_i_max_pct : 15, true))"
+                  ></span>
+                </div>
+              </template>
+            </div>
+          </div>
+        </div>
+
+        <!-- Espectro Harmônico (2ª a 25ª ordem) -->
+        <div class="qee-card p-4 sm:p-5">
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div>
+              <h2 class="text-sm font-bold text-slate-900 dark:text-slate-100">
+                Espectro Harmônico (2ª a 25ª ordem)
+              </h2>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400">
+                Amplitude individual relativa à fundamental (%)
+              </p>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <div class="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 text-xs">
+                <button type="button" @click="setHarmKind('v')" class="px-3 py-1 rounded-md font-semibold transition" :class="harmKind === 'v' ? 'bg-white dark:bg-slate-800 text-sky-600 dark:text-sky-400 shadow-sm' : 'text-slate-500 dark:text-slate-400'">Tensão</button>
+                <button type="button" @click="setHarmKind('i')" class="px-3 py-1 rounded-md font-semibold transition" :class="harmKind === 'i' ? 'bg-white dark:bg-slate-800 text-sky-600 dark:text-sky-400 shadow-sm' : 'text-slate-500 dark:text-slate-400'">Corrente</button>
+              </div>
+
+              <div class="flex items-center gap-1">
+                <template x-for="p in [{k:'a',label:'Fase A',dot:'bg-amber-400'},{k:'b',label:'Fase B',dot:'bg-cyan-400'},{k:'c',label:'Fase C',dot:'bg-purple-400'}]" :key="'hp-'+p.k">
+                  <button
+                    type="button"
+                    @click="toggleHarmPhase(p.k)"
+                    :disabled="!harmonicChannelAvailable(p.k)"
+                    class="px-2.5 py-1 rounded-md text-xs font-semibold border flex items-center gap-1.5 transition disabled:opacity-35 disabled:cursor-not-allowed"
+                    :class="harmPhases[p.k] && harmonicChannelAvailable(p.k)
+                      ? 'bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-600 text-slate-900 dark:text-white'
+                      : 'border-transparent text-slate-400'"
+                  >
+                    <span class="w-2 h-2 rounded-full" :class="p.dot"></span>
+                    <span x-text="p.label"></span>
+                  </button>
+                </template>
+              </div>
+            </div>
+          </div>
+
+          <div x-show="hasHarmonicsData()" id="chart-harmonics-spectrum" class="chart-box h-[380px]"></div>
+
+          <div
+            x-show="!hasHarmonicsData()"
+            class="h-[340px] rounded-xl border border-dashed border-slate-300 dark:border-slate-700 flex items-center justify-center text-center px-6"
+          >
+            <p class="text-sm font-medium text-slate-600 dark:text-slate-300">Espectro individual indisponível no momento</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================================================================== -->
+    <!-- ABA 3: HISTÓRICO (SEMANAS / ZOOM INTERATIVO)                         -->
+    <!-- ==================================================================== -->
+    <section x-cloak x-show="activeTab === 'history' && selectedDeviceId" class="space-y-5">
+
+      <!-- Barra limpa de seleção de período -->
+      <div class="qee-card p-4 sm:p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-sm font-bold text-slate-900 dark:text-slate-100">Histórico de Medições</h2>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400">
+              Acompanhamento de horas, dias e semanas com zoom interativo
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="inline-flex flex-wrap rounded-lg p-0.5 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 text-xs">
+              <template x-for="pr in [{k:'1h',l:'1 h'},{k:'24h',l:'24 h'},{k:'7d',l:'7 dias'},{k:'30d',l:'30 dias'},{k:'custom',l:'Personalizado'}]" :key="'hp-' + pr.k">
+                <button
+                  type="button"
+                  @click="selectHistPreset(pr.k)"
+                  class="px-2.5 py-1.5 rounded-md font-semibold transition"
+                  :class="histPreset === pr.k ? 'bg-white dark:bg-slate-800 text-sky-600 dark:text-sky-400 shadow-sm' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'"
+                  x-text="pr.l"
+                ></button>
+              </template>
+            </div>
+
+            <button
+              type="button"
+              @click="loadHistorico()"
+              :disabled="histLoading"
+              class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white transition"
+              x-text="histLoading ? 'Carregando...' : 'Atualizar'"
+            ></button>
+          </div>
+        </div>
+
+        <!-- Campos de data (exibidos quando Personalizado) -->
+        <div x-show="histPreset === 'custom'" class="flex flex-wrap items-end gap-3 pt-2.5 border-t border-slate-200/70 dark:border-slate-800">
+          <div>
+            <label for="hist-inicio" class="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">Início</label>
+            <input
+              id="hist-inicio"
+              type="datetime-local"
+              x-model="histInicioLocal"
+              class="px-2.5 py-1.5 rounded-lg text-xs font-mono-num bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-sky-500"
+            />
+          </div>
+          <div>
+            <label for="hist-fim" class="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">Fim</label>
+            <input
+              id="hist-fim"
+              type="datetime-local"
+              x-model="histFimLocal"
+              class="px-2.5 py-1.5 rounded-lg text-xs font-mono-num bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-sky-500"
+            />
+          </div>
+          <button
+            type="button"
+            @click="loadHistorico()"
+            :disabled="histLoading"
+            class="px-4 py-1.5 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white transition"
+          >
+            Aplicar período
+          </button>
+        </div>
+
+        <p x-show="histError" class="text-xs text-rose-500 font-medium" x-text="histError"></p>
+      </div>
+
+      <!-- Sem registros no período -->
+      <div
+        x-show="!histLoading && historico && historico.total_pontos === 0"
+        class="qee-card p-8 text-center"
+      >
+        <p class="text-sm font-semibold text-slate-700 dark:text-slate-300">Nenhuma medição registrada neste período</p>
+        <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Selecione outro intervalo de tempo acima.</p>
+      </div>
+
+      <!-- 4 Gráficos Históricos -->
+      <div x-show="historico && historico.total_pontos > 0" class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        <div class="qee-card p-4 sm:p-5">
+          <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100 mb-2">Tensões RMS por Fase (V)</h3>
+          <div id="chart-hist-voltage" class="chart-box h-[290px]"></div>
+        </div>
+
+        <div class="qee-card p-4 sm:p-5">
+          <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100 mb-2">Correntes RMS — Fases e Neutro (A)</h3>
+          <div id="chart-hist-current" class="chart-box h-[290px]"></div>
+        </div>
+
+        <div class="qee-card p-4 sm:p-5">
+          <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100 mb-2">Potências (P / Q / S) e Fator de Potência</h3>
+          <div id="chart-hist-power" class="chart-box h-[290px]"></div>
+        </div>
+
+        <div class="qee-card p-4 sm:p-5">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">Frequência, THD e Assimetria</h3>
+            <div class="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 text-[11px]">
+              <button type="button" @click="setHistQualityMetric('frequencia')" class="px-2 py-1 rounded font-semibold transition" :class="histQualityMetric === 'frequencia' ? 'bg-white dark:bg-slate-800 text-sky-600 dark:text-sky-400 shadow-sm' : 'text-slate-500'">Freq.</button>
+              <button type="button" @click="setHistQualityMetric('thd_v')" class="px-2 py-1 rounded font-semibold transition" :class="histQualityMetric === 'thd_v' ? 'bg-white dark:bg-slate-800 text-sky-600 dark:text-sky-400 shadow-sm' : 'text-slate-500'">THD V</button>
+              <button type="button" @click="setHistQualityMetric('thd_i')" class="px-2 py-1 rounded font-semibold transition" :class="histQualityMetric === 'thd_i' ? 'bg-white dark:bg-slate-800 text-sky-600 dark:text-sky-400 shadow-sm' : 'text-slate-500'">THD I</button>
+              <button type="button" @click="setHistQualityMetric('assimetria')" class="px-2 py-1 rounded font-semibold transition" :class="histQualityMetric === 'assimetria' ? 'bg-white dark:bg-slate-800 text-sky-600 dark:text-sky-400 shadow-sm' : 'text-slate-500'">Assimetria</button>
+            </div>
+          </div>
+          <div id="chart-hist-quality" class="chart-box h-[290px]"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================================================================== -->
+    <!-- ABA 4: CONFORMIDADE & RELATÓRIOS                                     -->
+    <!-- ==================================================================== -->
+    <section x-cloak x-show="activeTab === 'compliance' && selectedDeviceId" class="space-y-5">
+
+      <!-- Barra de período + geração de relatórios -->
+      <div class="qee-card p-4 sm:p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-sm font-bold text-slate-900 dark:text-slate-100">Análise de Conformidade e Relatórios</h2>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400">
+              Verificação do período em relação aos limites de referência e exportação em PDF ou CSV
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="inline-flex flex-wrap rounded-lg p-0.5 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 text-xs">
+              <template x-for="pr in [{k:'1h',l:'1 h'},{k:'24h',l:'24 h'},{k:'7d',l:'7 dias'},{k:'30d',l:'30 dias'},{k:'custom',l:'Personalizado'}]" :key="'cp-' + pr.k">
+                <button
+                  type="button"
+                  @click="selectCompPreset(pr.k)"
+                  class="px-2.5 py-1.5 rounded-md font-semibold transition"
+                  :class="compPreset === pr.k ? 'bg-white dark:bg-slate-800 text-sky-600 dark:text-sky-400 shadow-sm' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'"
+                  x-text="pr.l"
+                ></button>
+              </template>
+            </div>
+
+            <button
+              type="button"
+              @click="gerarRelatorio('pdf')"
+              :disabled="generatingFormat !== null"
+              class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white transition"
+              x-text="generatingFormat === 'pdf' ? 'Gerando PDF...' : 'Gerar PDF'"
+            ></button>
+
+            <button
+              type="button"
+              @click="gerarRelatorio('csv')"
+              :disabled="generatingFormat !== null"
+              class="px-3.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 text-slate-800 dark:text-slate-100 transition"
+              x-text="generatingFormat === 'csv' ? 'Gerando CSV...' : 'Exportar CSV'"
+            ></button>
+          </div>
+        </div>
+
+        <!-- Datas personalizadas -->
+        <div x-show="compPreset === 'custom'" class="flex flex-wrap items-end gap-3 pt-2.5 border-t border-slate-200/70 dark:border-slate-800">
+          <div>
+            <label for="comp-inicio" class="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">Início</label>
+            <input
+              id="comp-inicio"
+              type="datetime-local"
+              x-model="compInicioLocal"
+              class="px-2.5 py-1.5 rounded-lg text-xs font-mono-num bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-sky-500"
+            />
+          </div>
+          <div>
+            <label for="comp-fim" class="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">Fim</label>
+            <input
+              id="comp-fim"
+              type="datetime-local"
+              x-model="compFimLocal"
+              class="px-2.5 py-1.5 rounded-lg text-xs font-mono-num bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-sky-500"
+            />
+          </div>
+          <button
+            type="button"
+            @click="loadConformidade()"
+            :disabled="compLoading"
+            class="px-4 py-1.5 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white transition"
+            x-text="compLoading ? 'Analisando...' : 'Analisar período'"
+          ></button>
+        </div>
+
+        <p x-show="compError" class="text-xs text-rose-500 font-medium" x-text="compError"></p>
+      </div>
+
+      <!-- Diagnóstico (8 cols) + Limites Editáveis (4 cols) -->
+      <div class="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+
+        <div class="xl:col-span-8 space-y-5">
+          <!-- Veredito -->
+          <div
+            x-show="conformidade"
+            class="qee-card p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4"
+            :class="conformidade && conformidade.status === 'conforme'
+              ? 'border-emerald-500/40 bg-emerald-500/[0.06]'
+              : (conformidade && conformidade.status === 'nao_conforme'
+                ? 'border-rose-500/40 bg-rose-500/[0.06]'
+                : '')"
+          >
+            <div class="flex items-center gap-3.5">
+              <div
+                class="w-11 h-11 rounded-xl flex items-center justify-center shrink-0"
+                :class="conformidade && conformidade.status === 'conforme'
+                  ? 'bg-emerald-500/20 text-emerald-500'
+                  : (conformidade && conformidade.status === 'nao_conforme'
+                    ? 'bg-rose-500/20 text-rose-500'
+                    : 'bg-slate-500/20 text-slate-400')"
+              >
+                <svg x-show="conformidade && conformidade.status === 'conforme'" class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+                <svg x-show="conformidade && conformidade.status === 'nao_conforme'" class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+                  <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                  <line x1="12" y1="9" x2="12" y2="13" />
+                  <line x1="12" y1="17" x2="12.01" y2="17" />
+                </svg>
+                <svg x-show="conformidade && conformidade.status === 'sem_dados'" class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="10" />
+                  <line x1="8" y1="12" x2="16" y2="12" />
+                </svg>
+              </div>
+              <div>
+                <span class="text-[11px] uppercase tracking-wider font-semibold text-slate-500 dark:text-slate-400">Status do Período</span>
+                <h3
+                  class="text-lg sm:text-xl font-bold tracking-tight"
+                  :class="conformidade && conformidade.status === 'conforme'
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : (conformidade && conformidade.status === 'nao_conforme'
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-slate-600 dark:text-slate-300')"
+                  x-text="conformidade ? fmt.statusLabel(conformidade.status).toUpperCase() : ''"
+                ></h3>
+                <p class="text-[11px] text-slate-500 dark:text-slate-400 font-mono-num" x-text="conformidade ? (fmt.fmtDateTimeLocal(conformidade.inicio, false) + ' → ' + fmt.fmtDateTimeLocal(conformidade.fim, false)) : ''"></p>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-5 font-mono-num text-right">
+              <div>
+                <span class="text-[11px] font-sans text-slate-500 block">Medições</span>
+                <span class="text-lg font-bold text-slate-900 dark:text-white" x-text="conformidade ? conformidade.total_medicoes.toLocaleString('pt-BR') : '0'"></span>
+              </div>
+              <div>
+                <span class="text-[11px] font-sans text-slate-500 block">Violações</span>
+                <span
+                  class="text-lg font-bold"
+                  :class="conformidade && conformidade.total_eventos > 0 ? 'text-rose-500' : 'text-emerald-500'"
+                  x-text="conformidade ? conformidade.total_eventos : '0'"
+                ></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tabela de Indicadores -->
+          <div x-show="conformidade && conformidade.indicadores && conformidade.indicadores.length > 0" class="qee-card p-4 sm:p-5">
+            <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100 mb-3">Indicadores Avaliados</h3>
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs text-left border-collapse">
+                <thead class="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                  <tr>
+                    <th class="py-2 pr-3 font-semibold">Indicador</th>
+                    <th class="py-2 px-2 font-semibold">Limite</th>
+                    <th class="py-2 px-2 font-semibold text-right">Mín</th>
+                    <th class="py-2 px-2 font-semibold text-right">Média</th>
+                    <th class="py-2 px-2 font-semibold text-right">Máx</th>
+                    <th class="py-2 px-2 font-semibold text-right">% Fora</th>
+                    <th class="py-2 pl-2 font-semibold text-right">Status</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-200/60 dark:divide-slate-800/80">
+                  <template x-for="ind in (conformidade ? conformidade.indicadores : [])" :key="ind.parametro">
+                    <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <td class="py-2 pr-3 font-medium text-slate-800 dark:text-slate-200 whitespace-nowrap" x-text="ind.nome"></td>
+                      <td class="py-2 px-2 font-mono-num text-slate-500 dark:text-slate-400 whitespace-nowrap" x-text="ind.limite_texto"></td>
+                      <td class="py-2 px-2 font-mono-num text-right text-slate-700 dark:text-slate-300" x-text="fmt.fmtNum(ind.valor_min, ind.parametro === 'frequencia_hz' || ind.parametro === 'fp_total' ? 3 : 2)"></td>
+                      <td class="py-2 px-2 font-mono-num text-right text-slate-700 dark:text-slate-300" x-text="fmt.fmtNum(ind.valor_medio, ind.parametro === 'frequencia_hz' || ind.parametro === 'fp_total' ? 3 : 2)"></td>
+                      <td class="py-2 px-2 font-mono-num text-right text-slate-700 dark:text-slate-300" x-text="fmt.fmtNum(ind.valor_max, ind.parametro === 'frequencia_hz' || ind.parametro === 'fp_total' ? 3 : 2)"></td>
+                      <td class="py-2 px-2 font-mono-num text-right">
+                        <span :class="ind.amostras_fora > 0 ? 'text-rose-500 font-semibold' : 'text-slate-500'" x-text="fmt.fmtNum(ind.percentual_fora, 2) + '%'"></span>
+                      </td>
+                      <td class="py-2 pl-2 text-right whitespace-nowrap">
+                        <span
+                          class="px-2 py-0.5 rounded-full text-[10px] font-semibold border"
+                          :class="fmt.statusBadgeClasses(ind.conforme ? 'conforme' : 'nao_conforme')"
+                          x-text="ind.conforme ? 'Conforme' : 'Fora da faixa'"
+                        ></span>
+                      </td>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Violações Detectadas -->
+          <div x-show="conformidade && conformidade.total_medicoes > 0" class="qee-card p-4 sm:p-5">
+            <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100 mb-3">Eventos Fora da Faixa</h3>
+
+            <div x-show="!conformidade || !conformidade.eventos || conformidade.eventos.length === 0" class="py-4 text-center text-xs text-emerald-600 dark:text-emerald-400">
+              Nenhuma violação de limites registrada no período analisado.
+            </div>
+
+            <div x-show="conformidade && conformidade.eventos && conformidade.eventos.length > 0" class="overflow-x-auto max-h-[300px]">
+              <table class="w-full text-xs text-left border-collapse">
+                <thead class="sticky top-0 bg-slate-100 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                  <tr>
+                    <th class="py-2 px-2.5 font-semibold">Evento</th>
+                    <th class="py-2 px-2.5 font-semibold">Início</th>
+                    <th class="py-2 px-2.5 font-semibold">Duração</th>
+                    <th class="py-2 px-2.5 font-semibold text-right">Pico</th>
+                    <th class="py-2 px-2.5 font-semibold text-right">Limite</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-200/60 dark:divide-slate-800/80">
+                  <template x-for="(ev, idx) in (conformidade ? conformidade.eventos : [])" :key="ev.parametro + '-' + ev.inicio + '-' + idx">
+                    <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <td class="py-2 px-2.5 font-medium text-slate-800 dark:text-slate-200" x-text="ev.descricao"></td>
+                      <td class="py-2 px-2.5 font-mono-num text-slate-600 dark:text-slate-400 whitespace-nowrap" x-text="fmt.fmtDateTimeLocal(ev.inicio, true)"></td>
+                      <td class="py-2 px-2.5 font-mono-num text-slate-600 dark:text-slate-400 whitespace-nowrap" x-text="fmt.fmtDurationSeconds(ev.duracao_segundos)"></td>
+                      <td class="py-2 px-2.5 font-mono-num text-right font-semibold text-rose-600 dark:text-rose-400 whitespace-nowrap" x-text="fmt.fmtNum(ev.valor_extremo, 2) + (ev.unidade ? ' ' + ev.unidade : '')"></td>
+                      <td class="py-2 px-2.5 font-mono-num text-right text-slate-500 whitespace-nowrap" x-text="ev.limite"></td>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Limites de Referência Editáveis (4 cols) -->
+        <div class="xl:col-span-4 qee-card p-4 sm:p-5">
+          <div class="flex items-center justify-between gap-2 mb-3">
+            <div>
+              <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">Limites de Referência</h3>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400">Faixas usadas no diagnóstico</p>
+            </div>
+            <button
+              type="button"
+              @click="restoreDefaultLimitesForm()"
+              class="text-[11px] font-semibold text-sky-600 dark:text-sky-400 hover:underline shrink-0"
+            >
+              Padrões
+            </button>
+          </div>
+
+          <div class="qee-card-elevated p-3 mb-4 grid grid-cols-2 gap-2 text-xs">
+            <div>
+              <span class="text-[10px] uppercase tracking-wider text-slate-500 block">Faixa de Tensão</span>
+              <span class="font-mono-num font-bold text-emerald-600 dark:text-emerald-400" x-text="fmt.fmtNum(previewVoltageBounds.min, 1) + ' – ' + fmt.fmtNum(previewVoltageBounds.max, 1) + ' V'"></span>
+            </div>
+            <div>
+              <span class="text-[10px] uppercase tracking-wider text-slate-500 block">Faixa de Frequência</span>
+              <span class="font-mono-num font-bold text-emerald-600 dark:text-emerald-400" x-text="fmt.fmtNum(previewFreqBounds.min, 2) + ' – ' + fmt.fmtNum(previewFreqBounds.max, 2) + ' Hz'"></span>
+            </div>
+          </div>
+
+          <form @submit.prevent="saveLimites()" class="space-y-3">
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label for="lim-vtol" class="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Tolerância V (±%)</label>
+                <input id="lim-vtol" type="number" step="0.1" min="0.1" max="100" required x-model.number="limitesForm.v_tol_pct" class="w-full px-2.5 py-1.5 rounded-lg text-xs font-mono-num bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:border-sky-500" />
+              </div>
+              <div>
+                <label for="lim-ftol" class="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Tolerância f (±Hz)</label>
+                <input id="lim-ftol" type="number" step="0.01" min="0.01" max="10" required x-model.number="limitesForm.freq_tol_hz" class="w-full px-2.5 py-1.5 rounded-lg text-xs font-mono-num bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:border-sky-500" />
+              </div>
+              <div>
+                <label for="lim-fp" class="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">FP mínimo</label>
+                <input id="lim-fp" type="number" step="0.01" min="0" max="1" required x-model.number="limitesForm.fp_min" class="w-full px-2.5 py-1.5 rounded-lg text-xs font-mono-num bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:border-sky-500" />
+              </div>
+              <div>
+                <label for="lim-assim" class="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Assimetria V máx (%)</label>
+                <input id="lim-assim" type="number" step="0.1" min="0" max="100" required x-model.number="limitesForm.assimetria_v_max_pct" class="w-full px-2.5 py-1.5 rounded-lg text-xs font-mono-num bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:border-sky-500" />
+              </div>
+              <div>
+                <label for="lim-thdv" class="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">THD V máx (%)</label>
+                <input id="lim-thdv" type="number" step="0.1" min="0" max="100" required x-model.number="limitesForm.thd_v_max_pct" class="w-full px-2.5 py-1.5 rounded-lg text-xs font-mono-num bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:border-sky-500" />
+              </div>
+              <div>
+                <label for="lim-thdi" class="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">THD I máx (%)</label>
+                <input id="lim-thdi" type="number" step="0.1" min="0" max="200" required x-model.number="limitesForm.thd_i_max_pct" class="w-full px-2.5 py-1.5 rounded-lg text-xs font-mono-num bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:border-sky-500" />
+              </div>
+            </div>
+
+            <p x-show="limitesError" class="text-xs text-rose-500 font-medium" x-text="limitesError"></p>
+
+            <button
+              type="submit"
+              :disabled="limitesSaving"
+              class="w-full py-2 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white transition"
+              x-text="limitesSaving ? 'Salvando...' : 'Salvar limites'"
+            ></button>
+          </form>
+        </div>
+      </div>
+
+      <!-- Relatórios Gerados -->
+      <div class="qee-card p-4 sm:p-5">
+        <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100 mb-3">Relatórios Gerados</h3>
+
+        <p x-show="relatoriosError" class="text-xs text-rose-500 mb-2" x-text="relatoriosError"></p>
+
+        <div x-show="!relatoriosLoading && relatorios.length === 0" class="py-5 text-center text-xs text-slate-500 dark:text-slate-400">
+          Nenhum relatório gerado ainda. Utilize os botões <strong>Gerar PDF</strong> ou <strong>Exportar CSV</strong> acima.
+        </div>
+
+        <div x-show="relatorios.length > 0" class="overflow-x-auto">
+          <table class="w-full text-xs text-left border-collapse">
+            <thead class="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+              <tr>
+                <th class="py-2 pr-3 font-semibold">Formato</th>
+                <th class="py-2 px-2 font-semibold">Período</th>
+                <th class="py-2 px-2 font-semibold">Status</th>
+                <th class="py-2 px-2 font-semibold">Gerado em</th>
+                <th class="py-2 pl-2 font-semibold text-right">Ações</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-200/60 dark:divide-slate-800/80">
+              <template x-for="rel in relatorios" :key="rel.id">
+                <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                  <td class="py-2.5 pr-3">
+                    <span
+                      class="px-2 py-0.5 rounded text-[10px] font-bold uppercase font-mono-num"
+                      :class="rel.formato === 'pdf'
+                        ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                        : 'bg-sky-500/15 text-sky-600 dark:text-sky-400'"
+                      x-text="rel.formato"
+                    ></span>
+                  </td>
+                  <td class="py-2.5 px-2 font-mono-num text-slate-700 dark:text-slate-300 whitespace-nowrap" x-text="fmt.fmtDateShortLocal(rel.inicio) + ' → ' + fmt.fmtDateShortLocal(rel.fim)"></td>
+                  <td class="py-2.5 px-2 whitespace-nowrap">
+                    <span
+                      class="px-2 py-0.5 rounded-full text-[10px] font-semibold border"
+                      :class="fmt.statusBadgeClasses(rel.status)"
+                      x-text="fmt.statusLabel(rel.status)"
+                    ></span>
+                  </td>
+                  <td class="py-2.5 px-2 font-mono-num text-slate-500 whitespace-nowrap" x-text="fmt.fmtDateTimeLocal(rel.criado_em, false)"></td>
+                  <td class="py-2.5 pl-2 text-right whitespace-nowrap">
+                    <div class="inline-flex items-center gap-1.5">
+                      <a
+                        :href="downloadUrlFor(rel.id)"
+                        download
+                        class="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-sky-600 hover:bg-sky-500 text-white transition"
+                      >
+                        Baixar
+                      </a>
+                      <button
+                        type="button"
+                        @click="confirmAndDeleteRelatorio(rel.id)"
+                        class="px-2.5 py-1 rounded-md text-[11px] font-semibold border transition"
+                        :class="confirmDeleteId === rel.id
+                          ? 'bg-rose-600 border-rose-600 text-white'
+                          : 'border-transparent text-slate-400 hover:text-rose-500'"
+                        x-text="confirmDeleteId === rel.id ? 'Confirmar?' : 'Excluir'"
+                      ></button>
+                    </div>
+                  </td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ====================================================================== -->
+  <!-- RODAPÉ MINIMALISTA                                                     -->
+  <!-- ====================================================================== -->
+  <footer class="border-t border-slate-200/80 dark:border-slate-800/80 py-3 px-4 sm:px-6 text-[11px] text-slate-500 dark:text-slate-400">
+    <div class="max-w-[1400px] mx-auto flex flex-wrap items-center justify-between gap-2">
+      <span class="inline-flex items-center gap-1.5">
+        <span
+          class="w-2 h-2 rounded-full"
+          :class="apiHealth.status === 'ok' ? 'bg-emerald-500' : (apiHealth.status === 'loading' ? 'bg-slate-400' : 'bg-rose-500')"
+        ></span>
+        <span x-text="apiHealth.status === 'ok' ? 'Sistema conectado' : (apiHealth.status === 'loading' ? 'Verificando conexão...' : 'Sem conexão com o servidor')"></span>
+      </span>
+      <span>Analisador de Qualidade de Energia Elétrica</span>
+    </div>
+  </footer>
+
+  <!-- ====================================================================== -->
+  <!-- NOTIFICAÇÕES (TOASTS)                                                  -->
+  <!-- ====================================================================== -->
+  <div class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-[calc(100%-2rem)] pointer-events-none">
+    <template x-for="toast in toasts" :key="toast.id">
+      <div
+        class="pointer-events-auto rounded-xl border px-4 py-3 shadow-xl backdrop-blur-md flex items-center justify-between gap-3 text-xs font-medium"
+        :class="toast.type === 'success'
+          ? 'bg-emerald-950/95 border-emerald-500/40 text-emerald-100'
+          : (toast.type === 'error'
+            ? 'bg-rose-950/95 border-rose-500/40 text-rose-100'
+            : 'bg-slate-900/95 border-slate-700 text-slate-100')"
+      >
+        <div class="space-y-1">
+          <p x-text="toast.message"></p>
+          <a
+            x-show="toast.actionHref"
+            :href="toast.actionHref"
+            download
+            class="inline-block underline font-semibold text-sky-300 hover:text-sky-200"
+            x-text="toast.actionLabel"
+          ></a>
+        </div>
+        <button type="button" @click="dismissToast(toast.id)" class="text-slate-400 hover:text-white shrink-0" aria-label="Fechar">
+          ✕
+        </button>
+      </div>
+    </template>
+  </div>
+</body>
+</html>

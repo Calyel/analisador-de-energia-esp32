@@ -1,0 +1,195 @@
+/* ==========================================================================
+   Analisador de Qualidade de Energia Elétrica (QEE) — Estilos Customizados
+   Tema técnico de instrumentação (Dark padrão + Light para projetor/aula)
+   ========================================================================== */
+
+:root {
+  --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Cores fixas das fases (padrão visual consistente em cards e gráficos) */
+  --phase-a: #f59e0b; /* Amber 500 */
+  --phase-b: #06b6d4; /* Cyan 500 */
+  --phase-c: #a855f7; /* Purple 500 */
+  --phase-n: #10b981; /* Emerald 500 */
+  --phase-pe: #64748b; /* Slate 500 */
+
+  /* Superfícies Light Mode */
+  --bg-canvas: #f1f5f9;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f8fafc;
+  --border-subtle: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 12px rgba(15, 23, 42, 0.03);
+}
+
+html.dark {
+  /* Superfícies Dark Instrumentation Mode */
+  --bg-canvas: #080d16;
+  --bg-surface: #0f172a;
+  --bg-elevated: #162033;
+  --border-subtle: #1e293b;
+  --border-strong: #334155;
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.35), 0 6px 20px rgba(0, 0, 0, 0.22);
+}
+
+[x-cloak] {
+  display: none !important;
+}
+
+html {
+  font-family: var(--font-sans);
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  margin: 0;
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Números tabulares rigorosos para evitar tremor horizontal no polling 1 Hz */
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+/* Cards de instrumentação */
+.qee-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.875rem;
+  box-shadow: var(--shadow-card);
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.qee-card-elevated {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.75rem;
+}
+
+/* Barras de identificação de fase */
+.phase-accent-a {
+  border-top: 3px solid var(--phase-a);
+}
+.phase-accent-b {
+  border-top: 3px solid var(--phase-b);
+}
+.phase-accent-c {
+  border-top: 3px solid var(--phase-c);
+}
+.phase-accent-n {
+  border-top: 3px solid var(--phase-n);
+}
+
+/* Ponto pulsante para telemetria ao vivo */
+@keyframes qee-pulse-ring {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.75;
+  }
+  70% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+
+.live-dot {
+  position: relative;
+  display: inline-flex;
+  width: 0.5rem;
+  height: 0.5rem;
+}
+
+.live-dot::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: currentColor;
+  animation: qee-pulse-ring 1.8s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+}
+
+.live-dot > span {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 9999px;
+  background: currentColor;
+}
+
+/* Contêineres de gráficos ECharts */
+.chart-box {
+  width: 100%;
+  position: relative;
+}
+
+/* Scrollbar discreta para tabelas técnicas */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.35);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.55);
+}
+
+/* Inputs numéricos e datetime-local limpos */
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button {
+  opacity: 0.55;
+}
+
+html.dark input[type='datetime-local'] {
+  color-scheme: dark;
+}
+
+html:not(.dark) input[type='datetime-local'] {
+  color-scheme: light;
+}
+
+/* Cabeçalho fixo com contraste garantido em Dark e Light */
+.qee-header {
+  background-color: rgba(255, 255, 255, 0.92);
+}
+
+html.dark .qee-header {
+  background-color: rgba(11, 18, 32, 0.94);
+}
+
+/* Fundo sutil de grade técnica no cabeçalho */
+.tech-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.05) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Transição suave para barras de progresso */
+.bar-smooth {
+  transition: width 0.35s cubic-bezier(0.4, 0, 0.2, 1), left 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+}

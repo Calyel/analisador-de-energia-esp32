@@ -1,12 +1,41 @@
 # Arquivos temporários de compilação Arduino / ESP32 / PlatformIO
 build/
 .pio/
+firmware/**/build/
 *.bin
 *.elf
 *.hex
 *.map
 *.o
 *.d
+
+# Ambientes virtuais Python
+.venv/
+venv/
+env/
+
+# Cache e bytecode Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.coverage
+
+# Variáveis de ambiente e segredos
+.env
+.env.*
+!.env.example
+*.local.env
+firmware/analisador_qee/config.h
+
+# Banco local de desenvolvimento / testes
+*.sqlite3
+*.sqlite3-journal
+
+# Arquivos gerados pelo Django (estáticos coletados e mídia/relatórios)
+software/backend/staticfiles/
+software/backend/media/
 
 # IDEs e editores
 .vscode/
