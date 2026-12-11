@@ -249,7 +249,7 @@ static uint32_t  s_dma_overruns = 0, s_seq_bloco = 0;
 
 static bool aquisicao_iniciar() {
   if (!s_lut_mv)  s_lut_mv  = (uint16_t *)calloc(ADC_MAX_RAW + 1, sizeof(uint16_t));
-  if (!s_dma_buf) s_dma_buf = (uint8_t  *)calloc(DMA_FRAME_BYTES, 1);
+  if (!s_dma_buf) s_dma_buf = (uint8_t  *)heap_caps_calloc(1, DMA_FRAME_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
   if (!s_lut_mv || !s_dma_buf) return false;
 
   for (uint8_t i = 0; i < 10; i++) s_ch_para_slot[i] = -1;
@@ -280,6 +280,7 @@ static bool aquisicao_iniciar() {
   adc_continuous_handle_cfg_t hcfg = {};
   hcfg.max_store_buf_size = DMA_FRAME_BYTES * 4;
   hcfg.conv_frame_size    = DMA_FRAME_BYTES;
+  hcfg.flags.flush_pool   = 1;
   if (adc_continuous_new_handle(&hcfg, &s_adc_hdl) != ESP_OK) return false;
 
   adc_digi_pattern_config_t pat[NUM_CANAIS_ADC] = {};
@@ -304,14 +305,20 @@ static bool aquisicao_iniciar() {
 
 static bool aquisicao_ler_bloco(BlocoAmostrasRaw *bloco) {
   if (!s_adc_hdl) return false;
+  const uint8_t MASK_COMPLETA = (uint8_t)((1u << NUM_CANAIS_ADC) - 1u); // 0x3F para 6 canais
   uint16_t idx = 0, frame[NUM_CANAIS_ADC] = {0};
-  uint8_t  slot_esp = 0;
-  bool     sinc = false;
+  uint8_t  mask_frame = 0;
 
   while (idx < TAMANHO_JANELA_FFT) {
     uint32_t lidos = 0;
     esp_err_t err = adc_continuous_read(s_adc_hdl, s_dma_buf, DMA_FRAME_BYTES, &lidos, 500);
     if (err == ESP_ERR_TIMEOUT) { s_dma_overruns++; continue; }
+    if (err == ESP_ERR_INVALID_STATE) {
+      s_dma_overruns++;
+      adc_continuous_flush_pool(s_adc_hdl);
+      mask_frame = 0;
+      continue;
+    }
     if (err != ESP_OK) { s_dma_overruns++; return false; }
 
     for (uint32_t pos = 0; pos + SOC_ADC_DIGI_RESULT_BYTES <= lidos; pos += SOC_ADC_DIGI_RESULT_BYTES) {
@@ -325,17 +332,19 @@ static bool aquisicao_ler_bloco(BlocoAmostrasRaw *bloco) {
       int8_t slot = s_ch_para_slot[ch];
       if (slot < 0) continue;
 
-      if ((uint8_t)slot == slot_esp) {
-        sinc = true; frame[slot] = val;
-        if (++slot_esp == NUM_CANAIS_ADC) {
-          for (uint8_t c = 0; c < NUM_CANAIS_ADC; c++) bloco->raw[c][idx] = frame[c];
-          slot_esp = 0;
-          if (++idx >= TAMANHO_JANELA_FFT) break;
-        }
-      } else {
-        if (sinc) s_dma_overruns++;
-        if (slot == 0) { sinc = true; frame[0] = val; slot_esp = 1; }
-        else slot_esp = 0;
+      const uint8_t bit = (uint8_t)(1u << slot);
+      // No ESP32 clássico, o DMA I2S0 entrega pares de 16 bits invertidos (1,0,3,2,5,4);
+      // usar máscara de bits aceita qualquer ordem dentro da varredura sem descartar amostras.
+      if (mask_frame & bit) {
+        s_dma_overruns++;
+        mask_frame = 0;
+      }
+      frame[slot] = val;
+      mask_frame |= bit;
+      if (mask_frame == MASK_COMPLETA) {
+        for (uint8_t c = 0; c < NUM_CANAIS_ADC; c++) bloco->raw[c][idx] = frame[c];
+        mask_frame = 0;
+        if (++idx >= TAMANHO_JANELA_FFT) break;
       }
     }
   }
