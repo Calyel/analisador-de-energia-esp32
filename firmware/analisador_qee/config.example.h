@@ -36,11 +36,17 @@
 #define NTP_SERVIDOR_2      "a.st1.ntp.br"
 
 // ------------------------- 3. Calibração de Bancada (Seção 4.3) -------------
+// Canais ativos no hardware (desative com false os canais ainda desconectados
+// para evitar leitura de ruído flutuante nas fases B/C durante testes monofásicos)
+static const bool    CANAL_ATIVO[6]          = { true, true, true, true, true, true }; // Va, Ia, Vb, Ib, Vc, Ic
+static const float   DEADBAND_V_MV           = 5.0f;  // abaixo disso (mV rms) zera tensão
+static const float   DEADBAND_I_MV           = 1.0f;  // abaixo disso (mV rms) zera corrente
+
 // Fatores físicos por Volt AC no pino do ADC (ajuste com multímetro True-RMS):
-static const float   CALIB_V_POR_VOLT_ADC[3] = { 275.0f, 275.0f, 275.0f }; // Va, Vb, Vc
-static const float   CALIB_A_POR_VOLT_ADC[3] = {  30.0f,  30.0f,  30.0f }; // Ia, Ib, Ic
-static const uint8_t SCT013_N_VOLTAS         = 1;                          // voltas na garra
-static const float   CALIB_FASE_EXTRA_DEG[3] = { 0.0f, 0.0f, 0.0f };       // ajuste extra V-I (°)
+static const float   CALIB_V_POR_VOLT_ADC[3] = { 357.57f, 357.57f, 357.57f }; // Va, Vb, Vc
+static const float   CALIB_A_POR_VOLT_ADC[3] = {  30.0f,   30.0f,   30.0f };  // Ia, Ib, Ic
+static const uint8_t SCT013_N_VOLTAS         = 2;                             // voltas na garra
+static const float   CALIB_FASE_EXTRA_DEG[3] = { 0.0f, 0.0f, 0.0f };          // ajuste extra V-I (°)
 
 // Offsets nominais do condicionador (usados no simulador e fallback linear)
 static const float OFFSET_NOMINAL_V_MV = 1500.0f; // ZMPT101B (5V -> 2,5V) * 0,6
@@ -102,7 +108,7 @@ struct BlocoAmostrasRaw {
 };
 
 struct DiagnosticoADC {
-  float    offset_mv[NUM_CANAIS_ADC], min_mv[NUM_CANAIS_ADC], max_mv[NUM_CANAIS_ADC], offset_raw[NUM_CANAIS_ADC];
+  float    offset_mv[NUM_CANAIS_ADC], min_mv[NUM_CANAIS_ADC], max_mv[NUM_CANAIS_ADC], offset_raw[NUM_CANAIS_ADC], rms_mv[NUM_CANAIS_ADC];
   uint32_t overruns_dma, tempo_dsp_us;
 };
 

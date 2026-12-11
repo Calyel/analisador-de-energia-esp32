@@ -22,6 +22,7 @@
 
 #ifdef ARDUINO_ARCH_ESP32
   #include <Arduino.h>
+  #include <Preferences.h>
   #include <WiFi.h>
   #include <HTTPClient.h>
   #include <time.h>
@@ -362,6 +363,11 @@ static uint32_t     aquisicao_overruns()  { return s_dma_overruns; }
 //  2. MOTOR DSP (100% FLOAT FPU + 3x FFT REAL-PAIR + COMPENSAÇÃO 21,7 µs)
 // ============================================================================
 
+// Parâmetros de calibração em RAM (carregados do config.h e sobrescritos pela NVS)
+static float   g_calib_v[3] = { CALIB_V_POR_VOLT_ADC[0], CALIB_V_POR_VOLT_ADC[1], CALIB_V_POR_VOLT_ADC[2] };
+static float   g_calib_a[3] = { CALIB_A_POR_VOLT_ADC[0], CALIB_A_POR_VOLT_ADC[1], CALIB_A_POR_VOLT_ADC[2] };
+static uint8_t g_voltas_sct = SCT013_N_VOLTAS;
+
 static float (*s_sinais)[TAMANHO_JANELA_FFT] = NULL; // 24 KB na heap
 static float  *s_fft_re = NULL;                      // 4 KB (reusado como LPF de Va)
 static float  *s_fft_im = NULL;                      // 4 KB
@@ -502,7 +508,7 @@ static void alinhar_tempo_inplace(float *x, uint16_t n, float alpha, uint8_t ch)
 static void dsp_processar_e_acumular(const BlocoAmostrasRaw *bloco, Agregador1Hz *agg, DiagnosticoADC *diag) {
   const uint16_t N = TAMANHO_JANELA_FFT;
   const float invN = 1.0f / (float)N;
-  const float nv   = (SCT013_N_VOLTAS > 0) ? (float)SCT013_N_VOLTAS : 1.0f;
+  const float nv   = (g_voltas_sct > 0) ? (float)g_voltas_sct : 1.0f;
   float rms[NUM_CANAIS_ADC];
 
   // 1) Raw -> mV -> remoção DC -> grandeza física -> RMS (100% float FPU)
@@ -518,17 +524,33 @@ static void dsp_processar_e_acumular(const BlocoAmostrasRaw *bloco, Agregador1Hz
       if (mv > mx) mx = mv;
     }
     float off = s_mv * invN;
-    if (diag) { diag->offset_mv[c] = off; diag->min_mv[c] = mn; diag->max_mv[c] = mx; diag->offset_raw[c] = (float)s_raw * invN; }
+
+    // RMS em milivolts do canal (usado para deadband e calibração pela Serial)
+    float sq_mv = 0.0f;
+    for (uint16_t i = 0; i < N; i++) {
+      float dm = s_sinais[c][i] - off;
+      sq_mv += dm * dm;
+    }
+    float rms_mv = sqrtf(sq_mv * invN);
+    if (diag) {
+      diag->offset_mv[c] = off; diag->min_mv[c] = mn; diag->max_mv[c] = mx;
+      diag->offset_raw[c] = (float)s_raw * invN; diag->rms_mv[c] = rms_mv;
+    }
+
+    const bool eh_corrente = ((c & 1) != 0);
+    const float deadband = eh_corrente ? DEADBAND_I_MV : DEADBAND_V_MV;
+    if (!CANAL_ATIVO[c] || rms_mv < deadband) {
+      memset(s_sinais[c], 0, N * sizeof(float));
+      rms[c] = 0.0f;
+      continue;
+    }
 
     uint8_t f = c >> 1;
-    float ganho = ((c & 1) == 0) ? (CALIB_V_POR_VOLT_ADC[f] * 0.001f) : ((CALIB_A_POR_VOLT_ADC[f] / nv) * 0.001f);
-    float sq = 0.0f;
+    float ganho = eh_corrente ? ((g_calib_a[f] / nv) * 0.001f) : (g_calib_v[f] * 0.001f);
     for (uint16_t i = 0; i < N; i++) {
-      float v = (s_sinais[c][i] - off) * ganho;
-      s_sinais[c][i] = v;
-      sq += v * v;
+      s_sinais[c][i] = (s_sinais[c][i] - off) * ganho;
     }
-    rms[c] = sqrtf(sq * invN);
+    rms[c] = rms_mv * ganho;
   }
 
   // 2) Frequência + índice de trigger da forma_onda (reusa s_fft_re)
@@ -928,12 +950,89 @@ static void rede_manter_e_enviar() {
   http.end();
 }
 
+// ---------------- CALIBRACAO NVS + SERIAL ----------------
+static void cal_carregar_nvs() {
+  Preferences prefs;
+  if (!prefs.begin("qee_cal", true)) return;
+  const char *kv[3] = {"va", "vb", "vc"};
+  const char *ki[3] = {"ia", "ib", "ic"};
+  for (uint8_t f = 0; f < 3; f++) {
+    g_calib_v[f] = prefs.getFloat(kv[f], CALIB_V_POR_VOLT_ADC[f]);
+    g_calib_a[f] = prefs.getFloat(ki[f], CALIB_A_POR_VOLT_ADC[f]);
+  }
+  uint8_t nv = prefs.getUChar("voltas", SCT013_N_VOLTAS);
+  if (nv >= 1 && nv <= 20) g_voltas_sct = nv;
+  prefs.end();
+}
+
+static void cal_salvar_nvs() {
+  Preferences prefs;
+  if (!prefs.begin("qee_cal", false)) {
+    Serial.println(F("[CAL] Erro ao abrir NVS para salvar."));
+    return;
+  }
+  const char *kv[3] = {"va", "vb", "vc"};
+  const char *ki[3] = {"ia", "ib", "ic"};
+  for (uint8_t f = 0; f < 3; f++) {
+    prefs.putFloat(kv[f], g_calib_v[f]);
+    prefs.putFloat(ki[f], g_calib_a[f]);
+  }
+  prefs.putUChar("voltas", g_voltas_sct);
+  prefs.end();
+}
+
+static void cal_resetar_nvs() {
+  Preferences prefs;
+  if (prefs.begin("qee_cal", false)) {
+    prefs.clear();
+    prefs.end();
+  }
+  for (uint8_t f = 0; f < 3; f++) {
+    g_calib_v[f] = CALIB_V_POR_VOLT_ADC[f];
+    g_calib_a[f] = CALIB_A_POR_VOLT_ADC[f];
+  }
+  g_voltas_sct = SCT013_N_VOLTAS;
+  Serial.println(F("[CAL] Calibracao restaurada para os padroes de config.h."));
+}
+
+static void cal_ajustar_v(uint8_t f, float v_ref) {
+  static const char fn[3] = {'A', 'B', 'C'};
+  if (f >= 3 || v_ref <= 0.1f) { Serial.println(F("[CAL] Valor de tensao invalido.")); return; }
+  float rms_mv = s_diag_c0.rms_mv[2 * f];
+  if (rms_mv < 1.0f) {
+    Serial.printf("[CAL] Sinal em V%c muito baixo (%.2f mV rms). Verifique o sensor/CANAL_ATIVO.\n", fn[f], rms_mv);
+    return;
+  }
+  g_calib_v[f] = v_ref / (rms_mv * 0.001f);
+  cal_salvar_nvs();
+  Serial.printf("[CAL] V%c calibrada para %.2f V (rms_adc=%.2f mV -> CALIB_V=%.2f) [salvo na NVS]\n",
+                fn[f], v_ref, rms_mv, g_calib_v[f]);
+}
+
+static void cal_ajustar_i(uint8_t f, float i_ref_a) {
+  static const char fn[3] = {'A', 'B', 'C'};
+  if (f >= 3 || i_ref_a <= 0.001f) { Serial.println(F("[CAL] Valor de corrente invalido.")); return; }
+  float rms_mv = s_diag_c0.rms_mv[2 * f + 1];
+  if (rms_mv < 0.2f) {
+    Serial.printf("[CAL] Sinal em I%c muito baixo (%.2f mV rms). Verifique o SCT-013/CANAL_ATIVO.\n", fn[f], rms_mv);
+    return;
+  }
+  float nv = (float)(g_voltas_sct > 0 ? g_voltas_sct : 1);
+  g_calib_a[f] = (i_ref_a * nv) / (rms_mv * 0.001f);
+  cal_salvar_nvs();
+  Serial.printf("[CAL] I%c calibrada para %.3f A (rms_adc=%.2f mV, voltas=%u -> CALIB_A=%.2f) [salvo na NVS]\n",
+                fn[f], i_ref_a, rms_mv, (unsigned)g_voltas_sct, g_calib_a[f]);
+}
+
 static void imprimir_ajuda() {
   Serial.println(F("\n================ ANALISADOR QEE — ESP32 ================"));
   Serial.printf("Modo: %s\n", aquisicao_nome_modo());
   Serial.println(F("Comandos: ? ajuda | s resumo | j JSON | h harmonicas | w forma_onda"));
   Serial.println(F("          c calib/ADC | n rede/RAM | a auto-resumo | p auto-JSON"));
   Serial.println(F("          d demo auto | e liga/desliga Wi-Fi/HTTP"));
+  Serial.println(F("Calibracao (enviar com Nova-linha):"));
+  Serial.println(F("          va/vb/vc <V>   | ia/ib/ic <A> | ima/imb/imc <mA>"));
+  Serial.println(F("          voltas <N>     | resetcal"));
 #if MODO_AQUISICAO == MODO_SIMULADO
   Serial.println(F("Cenarios (0..7):"));
   for (uint8_t i = 0; i < NUM_CENARIOS_SIMULACAO; i++)
@@ -983,52 +1082,111 @@ static void imprimir_harmonicas(const PacoteMedicao *p) {
 
 static void imprimir_diag_adc(const DiagnosticoADC *d) {
   static const char *const nm[6] = {"Va(36)", "Ia(39)", "Vb(34)", "Ib(35)", "Vc(32)", "Ic(33)"};
-  Serial.println(F("\nCanal  | Off mV | Off Raw | Min mV | Max mV | Status"));
+  Serial.println(F("\nCanal  | Off mV | RMS mV | Min mV | Max mV | Status"));
   for (uint8_t c = 0; c < 6; c++) {
-    const char *st = (d->min_mv[c] < 150 || d->max_mv[c] > 2950) ? "CEIFAMENTO!" :
+    const char *st = !CANAL_ATIVO[c] ? "INATIVO" :
+                     (d->min_mv[c] < 150 || d->max_mv[c] > 2950) ? "CEIFAMENTO!" :
                      (d->min_mv[c] >= 300 && d->max_mv[c] <= 2500) ? "OTIMO" : "OK";
-    Serial.printf("%-6s | %6.1f | %7.1f | %6.1f | %6.1f | %s\n",
-                  nm[c], d->offset_mv[c], d->offset_raw[c], d->min_mv[c], d->max_mv[c], st);
+    Serial.printf("%-6s | %6.1f | %6.2f | %6.1f | %6.1f | %s\n",
+                  nm[c], d->offset_mv[c], d->rms_mv[c], d->min_mv[c], d->max_mv[c], st);
   }
+  Serial.printf("Calib V: [%.2f, %.2f, %.2f] | Calib I: [%.2f, %.2f, %.2f] | Voltas SCT: %u\n",
+                g_calib_v[0], g_calib_v[1], g_calib_v[2],
+                g_calib_a[0], g_calib_a[1], g_calib_a[2], (unsigned)g_voltas_sct);
   Serial.printf("DSP: %lu us / 133333 us | Overruns DMA: %lu | Heap livre: %lu B\n",
                 (unsigned long)d->tempo_dsp_us, (unsigned long)d->overruns_dma, (unsigned long)ESP.getFreeHeap());
 }
 
+static void executar_comando_linha(char *cmd) {
+  while (*cmd == ' ' || *cmd == '\t') cmd++;
+  if (!*cmd) return;
+  for (char *p = cmd; *p && *p != ' ' && *p != '\t'; p++) *p = (char)tolower((unsigned char)*p);
+
+  float val = 0.0f;
+  if (sscanf(cmd, "va %f", &val) == 1)      cal_ajustar_v(0, val);
+  else if (sscanf(cmd, "vb %f", &val) == 1) cal_ajustar_v(1, val);
+  else if (sscanf(cmd, "vc %f", &val) == 1) cal_ajustar_v(2, val);
+  else if (sscanf(cmd, "ia %f", &val) == 1) cal_ajustar_i(0, val);
+  else if (sscanf(cmd, "ib %f", &val) == 1) cal_ajustar_i(1, val);
+  else if (sscanf(cmd, "ic %f", &val) == 1) cal_ajustar_i(2, val);
+  else if (sscanf(cmd, "ima %f", &val) == 1) cal_ajustar_i(0, val * 0.001f);
+  else if (sscanf(cmd, "imb %f", &val) == 1) cal_ajustar_i(1, val * 0.001f);
+  else if (sscanf(cmd, "imc %f", &val) == 1) cal_ajustar_i(2, val * 0.001f);
+  else if (sscanf(cmd, "voltas %f", &val) == 1) {
+    int nv = (int)(val + 0.5f);
+    if (nv >= 1 && nv <= 20) {
+      g_voltas_sct = (uint8_t)nv;
+      cal_salvar_nvs();
+      Serial.printf("[CAL] Voltas no SCT-013 ajustadas para %u [salvo na NVS]\n", (unsigned)g_voltas_sct);
+    } else {
+      Serial.println(F("[CAL] Voltas deve ser entre 1 e 20."));
+    }
+  } else if (strcmp(cmd, "resetcal") == 0) {
+    cal_resetar_nvs();
+  } else {
+    Serial.printf("[SER] Comando desconhecido: '%s' (digite ? para ajuda)\n", cmd);
+  }
+}
+
+static void executar_comando_char(char ch) {
+  if (ch >= '0' && ch <= '7') {
+#if MODO_AQUISICAO == MODO_SIMULADO
+    g_cenario_atual = (uint8_t)(ch - '0'); g_demo_seg = 0;
+    Serial.printf("\n>>> Cenario %u: %s\n", g_cenario_atual, simulador_nome_cenario((CenarioSimulacao)g_cenario_atual));
+#else
+    Serial.println(F("\n[AVISO] Cenarios apenas em MODO_SIMULADO."));
+#endif
+  } else if (ch == '?') imprimir_ajuda();
+  else if (ch == 's' || ch == 'S') imprimir_resumo(&s_pac_c0);
+  else if (ch == 'j' || ch == 'J') imprimir_json(&s_pac_c0, &s_fo_c0);
+  else if (ch == 'h' || ch == 'H') imprimir_harmonicas(&s_pac_c0);
+  else if (ch == 'c' || ch == 'C') imprimir_diag_adc(&s_diag_c0);
+  else if (ch == 'w' || ch == 'W') {
+    Serial.println(F("\nIdx |  Va (V)  |  Ia (A)"));
+    for (uint16_t i = 0; i < FORMA_ONDA_AMOSTRAS; i += 8)
+      Serial.printf("%3u | %+8.2f | %+7.3f\n", i, s_fo_c0.v_a[i], s_fo_c0.i_a[i]);
+  } else if (ch == 'n' || ch == 'N') {
+    Serial.printf("\n[REDE] HTTP=%s | WiFi=%s | Fila=%u/%u (desc=%lu) | OK=%lu | Falhas=%lu | Code=%d | Heap=%lu B\n",
+                  g_http_ativo ? "ON" : "OFF",
+                  WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString().c_str() : "OFF",
+                  (unsigned)buf_qtd(), (unsigned)BUFFER_RAM_CAPACIDADE, (unsigned long)buf_desc(),
+                  (unsigned long)g_enviados_ok, (unsigned long)g_falhas_http,
+                  (int)g_ult_http_code, (unsigned long)ESP.getFreeHeap());
+  } else if (ch == 'a' || ch == 'A') { g_auto_resumo = !g_auto_resumo; Serial.printf("Auto-resumo: %s\n", g_auto_resumo ? "ON" : "OFF"); }
+  else if (ch == 'p' || ch == 'P')   { g_auto_json   = !g_auto_json;   Serial.printf("Auto-JSON: %s\n", g_auto_json ? "ON" : "OFF"); }
+  else if (ch == 'd' || ch == 'D')   { g_demo_auto   = !g_demo_auto; g_demo_seg = 0; Serial.printf("Demo auto: %s\n", g_demo_auto ? "ON" : "OFF"); }
+  else if (ch == 'e' || ch == 'E')   {
+    g_http_ativo = !g_http_ativo;
+    if (!g_http_ativo) { WiFi.disconnect(true); WiFi.mode(WIFI_OFF); g_ntp_cfg = false; }
+    else g_ult_wifi_ms = 0;
+    Serial.printf("Wi-Fi/HTTP: %s\n", g_http_ativo ? "ON" : "OFF");
+  }
+}
+
 static void tratar_serial() {
+  static char s_cmd_buf[48];
+  static uint8_t s_cmd_len = 0;
+
   while (Serial.available()) {
     char ch = (char)Serial.read();
-    if (ch >= '0' && ch <= '7') {
-#if MODO_AQUISICAO == MODO_SIMULADO
-      g_cenario_atual = (uint8_t)(ch - '0'); g_demo_seg = 0;
-      Serial.printf("\n>>> Cenario %u: %s\n", g_cenario_atual, simulador_nome_cenario((CenarioSimulacao)g_cenario_atual));
-#else
-      Serial.println(F("\n[AVISO] Cenarios apenas em MODO_SIMULADO."));
-#endif
-    } else if (ch == '?') imprimir_ajuda();
-    else if (ch == 's' || ch == 'S') imprimir_resumo(&s_pac_c0);
-    else if (ch == 'j' || ch == 'J') imprimir_json(&s_pac_c0, &s_fo_c0);
-    else if (ch == 'h' || ch == 'H') imprimir_harmonicas(&s_pac_c0);
-    else if (ch == 'c' || ch == 'C') imprimir_diag_adc(&s_diag_c0);
-    else if (ch == 'w' || ch == 'W') {
-      Serial.println(F("\nIdx |  Va (V)  |  Ia (A)"));
-      for (uint16_t i = 0; i < FORMA_ONDA_AMOSTRAS; i += 8)
-        Serial.printf("%3u | %+8.2f | %+7.3f\n", i, s_fo_c0.v_a[i], s_fo_c0.i_a[i]);
-    } else if (ch == 'n' || ch == 'N') {
-      Serial.printf("\n[REDE] HTTP=%s | WiFi=%s | Fila=%u/%u (desc=%lu) | OK=%lu | Falhas=%lu | Code=%d | Heap=%lu B\n",
-                    g_http_ativo ? "ON" : "OFF",
-                    WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString().c_str() : "OFF",
-                    (unsigned)buf_qtd(), (unsigned)BUFFER_RAM_CAPACIDADE, (unsigned long)buf_desc(),
-                    (unsigned long)g_enviados_ok, (unsigned long)g_falhas_http,
-                    (int)g_ult_http_code, (unsigned long)ESP.getFreeHeap());
-    } else if (ch == 'a' || ch == 'A') { g_auto_resumo = !g_auto_resumo; Serial.printf("Auto-resumo: %s\n", g_auto_resumo ? "ON" : "OFF"); }
-    else if (ch == 'p' || ch == 'P')   { g_auto_json   = !g_auto_json;   Serial.printf("Auto-JSON: %s\n", g_auto_json ? "ON" : "OFF"); }
-    else if (ch == 'd' || ch == 'D')   { g_demo_auto   = !g_demo_auto; g_demo_seg = 0; Serial.printf("Demo auto: %s\n", g_demo_auto ? "ON" : "OFF"); }
-    else if (ch == 'e' || ch == 'E')   {
-      g_http_ativo = !g_http_ativo;
-      if (!g_http_ativo) { WiFi.disconnect(true); WiFi.mode(WIFI_OFF); g_ntp_cfg = false; }
-      else g_ult_wifi_ms = 0;
-      Serial.printf("Wi-Fi/HTTP: %s\n", g_http_ativo ? "ON" : "OFF");
+    if (ch == '\r' || ch == '\n') {
+      if (s_cmd_len > 0) {
+        s_cmd_buf[s_cmd_len] = '\0';
+        executar_comando_linha(s_cmd_buf);
+        s_cmd_len = 0;
+      }
+      continue;
     }
+    if (s_cmd_len == 0) {
+      char lc = (char)tolower((unsigned char)ch);
+      if ((ch >= '0' && ch <= '7') || ch == '?' ||
+          lc == 's' || lc == 'j' || lc == 'h' || lc == 'c' || lc == 'w' ||
+          lc == 'n' || lc == 'a' || lc == 'p' || lc == 'd' || lc == 'e') {
+        executar_comando_char(ch);
+        continue;
+      }
+    }
+    if (s_cmd_len < sizeof(s_cmd_buf) - 1) s_cmd_buf[s_cmd_len++] = ch;
   }
 }
 
@@ -1108,6 +1266,7 @@ void setup() {
   }
   if (!g_http_ativo) WiFi.mode(WIFI_OFF);
 
+  cal_carregar_nvs();
   imprimir_ajuda();
   Serial.flush();
 
