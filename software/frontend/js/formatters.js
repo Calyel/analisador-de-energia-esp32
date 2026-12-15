@@ -12,8 +12,14 @@
     n: { key: 'n', label: 'Neutro', short: 'N', color: '#10b981', softBg: 'rgba(16, 185, 129, 0.14)' },
   };
 
+  const MIN_LOAD_S_KVA = 0.005;
+
   function isFiniteNum(val) {
     return typeof val === 'number' && Number.isFinite(val);
+  }
+
+  function hasLoad(sKva) {
+    return isFiniteNum(sKva) && sKva >= MIN_LOAD_S_KVA;
   }
 
   function fmtNum(val, digits = 2, fallback = '—') {
@@ -36,44 +42,34 @@
   }
 
   /**
-   * Determina o caráter da carga pelo sinal de Q (ARQUITETURA.md Seção 6.1):
-   * + = indutivo, - = capacitivo.
+   * Formata o Fator de Potência apenas quando há carga ativa (S >= 0,005 kVA).
+   * Evita exibir "1,000" falso quando o circuito está em vazio/desligado.
    */
-  function fpNatureza(qKvar, fp) {
+  function fmtFp(fp, sKva, qKvar) {
+    if (!hasLoad(sKva) || !isFiniteNum(fp)) return '—';
+    const base = fmtNum(fp, 3);
+    const nat = fpNatureza(qKvar, fp, sKva);
+    return nat.short ? `${base} ${nat.short}` : base;
+  }
+
+  /**
+   * Determina o caráter da carga pelo sinal de Q (ARQUITETURA.md Seção 6.1):
+   * + = indutivo, - = capacitivo. Retorna 'idle' quando não há carga.
+   */
+  function fpNatureza(qKvar, fp, sKva) {
+    if (sKva !== undefined && !hasLoad(sKva)) {
+      return { label: 'Sem carga', short: '', kind: 'idle' };
+    }
     if (!isFiniteNum(qKvar)) {
-      return { label: '—', short: '—', kind: 'neutral' };
+      return { label: '', short: '', kind: 'neutral' };
     }
     if (Math.abs(qKvar) < 0.002 || (isFiniteNum(fp) && fp >= 0.999)) {
-      return { label: 'Resistivo', short: 'Res', kind: 'resistive' };
+      return { label: 'Unitário', short: '', kind: 'unitary' };
     }
     if (qKvar > 0) {
       return { label: 'Indutivo', short: 'Ind', kind: 'inductive' };
     }
     return { label: 'Capacitivo', short: 'Cap', kind: 'capacitive' };
-  }
-
-  function origemNeutroLabel(origem) {
-    switch (origem) {
-      case 'kirchhoff':
-        return 'Kirchhoff';
-      case 'medido':
-        return 'Medido';
-      case 'indisponivel':
-        return 'Indisponível';
-      default:
-        return origem || '—';
-    }
-  }
-
-  /**
-   * Diferença angular normalizada em (-180, +180].
-   */
-  function diffAngleDeg(a, b) {
-    if (!isFiniteNum(a) || !isFiniteNum(b)) return null;
-    let d = a - b;
-    while (d > 180) d -= 360;
-    while (d <= -180) d += 360;
-    return d;
   }
 
   /**
@@ -128,15 +124,6 @@
     return remM ? `${hours}h ${remM}m` : `${hours}h`;
   }
 
-  function fmtAgeSeconds(ageSec) {
-    if (!isFiniteNum(ageSec)) return '';
-    if (ageSec < 2) return 'agora';
-    if (ageSec < 60) return `há ${Math.round(ageSec)}s`;
-    if (ageSec < 3600) return `há ${Math.round(ageSec / 60)} min`;
-    if (ageSec < 86400) return `há ${Math.round(ageSec / 3600)} h`;
-    return `há ${Math.round(ageSec / 86400)} d`;
-  }
-
   /**
    * Converte Date para string aceita por `<input type="datetime-local">` no fuso local.
    */
@@ -163,9 +150,7 @@
   function presetRangeUtc(presetKey) {
     const fim = new Date();
     const msMap = {
-      '15m': 15 * 60 * 1000,
       '1h': 60 * 60 * 1000,
-      '6h': 6 * 60 * 60 * 1000,
       '24h': 24 * 60 * 60 * 1000,
       '7d': 7 * 24 * 60 * 60 * 1000,
       '30d': 30 * 24 * 60 * 60 * 1000,
@@ -181,79 +166,23 @@
   }
 
   /**
-   * Avaliação rápida de conformidade instantânea de uma grandeza contra LimiteReferencia.
-   * Retorna 'ok' | 'warn' | 'alert' | 'neutral'.
+   * Estilos de status usados exclusivamente na aba Conformidade & Relatórios.
    */
-  function evalVoltageStatus(v, limites) {
-    if (!isFiniteNum(v) || !limites) return 'neutral';
-    const { tensao_min_v: minV, tensao_max_v: maxV } = limites;
-    if (v < minV || v > maxV) return 'alert';
-    const margin = (maxV - minV) * 0.12;
-    if (v < minV + margin || v > maxV - margin) return 'warn';
-    return 'ok';
-  }
-
-  function evalFreqStatus(f, limites) {
-    if (!isFiniteNum(f) || !limites) return 'neutral';
-    const { frequencia_min_hz: minF, frequencia_max_hz: maxF } = limites;
-    if (f < minF || f > maxF) return 'alert';
-    const margin = (maxF - minF) * 0.15;
-    if (f < minF + margin || f > maxF - margin) return 'warn';
-    return 'ok';
-  }
-
-  function evalFpStatus(fp, sTotalKva, limites) {
-    if (!isFiniteNum(fp) || !limites) return 'neutral';
-    if (isFiniteNum(sTotalKva) && sTotalKva < 0.005) return 'neutral';
-    if (fp < limites.fp_min) return 'alert';
-    if (fp < limites.fp_min + 0.03) return 'warn';
-    return 'ok';
-  }
-
-  function evalUpperBoundStatus(val, maxVal, active = true) {
-    if (!active || !isFiniteNum(val) || !isFiniteNum(maxVal)) return 'neutral';
-    if (val > maxVal) return 'alert';
-    if (val > maxVal * 0.85) return 'warn';
-    return 'ok';
-  }
-
-  /**
-   * Calcula posição percentual (0..100%) da tensão dentro da barra visual estendida
-   * (de Vmin - 5% até Vmax + 5%), usada nas barras de faixa nos cards de fase.
-   */
-  function voltageBarPercent(v, limites) {
-    if (!isFiniteNum(v) || !limites) return 50;
-    const span = limites.tensao_max_v - limites.tensao_min_v;
-    if (span <= 0) return 50;
-    const low = limites.tensao_min_v - span * 0.25;
-    const high = limites.tensao_max_v + span * 0.25;
-    const pct = ((v - low) / (high - low)) * 100;
-    return Math.max(2, Math.min(98, pct));
-  }
-
   function statusBadgeClasses(status) {
     switch (status) {
-      case 'ok':
       case 'conforme':
-        return 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30';
-      case 'warn':
-        return 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30';
-      case 'alert':
+        return 'qee-badge-ok';
       case 'nao_conforme':
-        return 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30';
+        return 'qee-badge-alert';
       default:
-        return 'bg-slate-500/15 text-slate-600 dark:text-slate-400 border-slate-500/30';
+        return 'qee-badge-neutral';
     }
   }
 
   function statusLabel(status) {
     switch (status) {
-      case 'ok':
       case 'conforme':
         return 'Conforme';
-      case 'warn':
-        return 'Atenção';
-      case 'alert':
       case 'nao_conforme':
         return 'Fora da faixa';
       case 'sem_dados':
@@ -265,26 +194,21 @@
 
   global.QeeFmt = {
     PHASE_META,
+    MIN_LOAD_S_KVA,
     isFiniteNum,
+    hasLoad,
     fmtNum,
     fmtSigned,
     fmtAngle,
+    fmtFp,
     fpNatureza,
-    origemNeutroLabel,
-    diffAngleDeg,
     fmtDateTimeLocal,
     fmtTimeLocal,
     fmtDateShortLocal,
     fmtDurationSeconds,
-    fmtAgeSeconds,
     toDateTimeLocalInput,
     localInputToIsoUtc,
     presetRangeUtc,
-    evalVoltageStatus,
-    evalFreqStatus,
-    evalFpStatus,
-    evalUpperBoundStatus,
-    voltageBarPercent,
     statusBadgeClasses,
     statusLabel,
   };

@@ -1,29 +1,11 @@
 /**
  * Gerenciador de gráficos Apache ECharts do Analisador QEE.
  *
- * Contém apenas as visualizações essenciais aos requisitos do projeto:
- * - Tempo Real: Gauge de Fator de Potência, Forma de Onda e Diagrama Fasorial
- * - Harmônicos: Espectro Harmônico (2ª a 25ª ordem) com linha de limite THD
- * - Histórico: Tensões RMS, Correntes RMS, Potências/FP e Qualidade da Rede
+ * Estética minimalista de instrumentação elétrica alinhada à paleta:
+ * #9CB080 (sage fósforo) · #618764 (verde circuito) · #2B5748 (pinho) · #273338 (grafite)
  */
 (function (global) {
   'use strict';
-
-  const COLORS = {
-    a: '#f59e0b', // Fase A (Amber)
-    b: '#06b6d4', // Fase B (Cyan)
-    c: '#a855f7', // Fase C (Purple)
-    n: '#10b981', // Neutro (Emerald)
-    p: '#38bdf8', // Potência Ativa P (Sky)
-    q: '#f97316', // Potência Reativa Q (Orange)
-    s: '#a78bfa', // Potência Aparente S (Violet)
-    fp: '#10b981', // Fator de Potência (Emerald)
-    freq: '#38bdf8', // Frequência (Sky)
-    ok: '#10b981',
-    warn: '#f59e0b',
-    alert: '#f43f5e',
-    limit: '#ef4444',
-  };
 
   const instances = new Map();
   const observers = new Map();
@@ -36,33 +18,65 @@
   function themeTokens() {
     if (isDark()) {
       return {
-        text: '#cbd5e1',
-        textStrong: '#f8fafc',
-        muted: '#64748b',
-        gridLine: 'rgba(148, 163, 184, 0.12)',
-        axisLine: 'rgba(148, 163, 184, 0.25)',
-        tooltipBg: 'rgba(15, 23, 42, 0.96)',
-        tooltipBorder: '#334155',
-        tooltipText: '#f1f5f9',
-        zoomBg: 'rgba(15, 23, 42, 0.6)',
-        zoomFiller: 'rgba(56, 189, 248, 0.16)',
-        zoomBorder: '#334155',
-        polarSplit: 'rgba(148, 163, 184, 0.14)',
+        text: '#a5b6af',
+        textStrong: '#edf2ec',
+        muted: '#7c9088',
+        track: '#1d272b',
+        gridLine: 'rgba(156, 176, 128, 0.09)',
+        axisLine: 'rgba(156, 176, 128, 0.24)',
+        tooltipBg: 'rgba(26, 35, 39, 0.96)',
+        tooltipBorder: '#3b4e54',
+        tooltipText: '#edf2ec',
+        zoomBg: 'rgba(26, 35, 39, 0.72)',
+        zoomFiller: 'rgba(97, 135, 100, 0.24)',
+        zoomBorder: '#334349',
+        zoomHandle: '#9CB080',
+        polarSplit: 'rgba(156, 176, 128, 0.14)',
+        // Paleta harmonizada Dark
+        a: '#d9a85b', // Fase A (Cobre/Latão)
+        b: '#9CB080', // Fase B (Verde Fósforo — paleta)
+        c: '#70aaa6', // Fase C (Petróleo Mineral)
+        n: '#618764', // Neutro (Verde Circuito — paleta)
+        p: '#9CB080', // Potência Ativa P
+        q: '#d9a85b', // Potência Reativa Q
+        s: '#70aaa6', // Potência Aparente S
+        fp: '#9CB080', // Fator de Potência
+        freq: '#9CB080', // Frequência
+        freqArea: 'rgba(156, 176, 128, 0.14)',
+        pArea: 'rgba(156, 176, 128, 0.10)',
+        oscV: '#9CB080', // Traço clássico de osciloscópio (tensão)
+        oscI: '#d9a85b', // Traço cobre tracejado (corrente)
       };
     }
     return {
-      text: '#334155',
-      textStrong: '#0f172a',
-      muted: '#64748b',
-      gridLine: 'rgba(15, 23, 42, 0.08)',
-      axisLine: 'rgba(15, 23, 42, 0.20)',
+      text: '#4a5c57',
+      textStrong: '#1d272b',
+      muted: '#6c7f78',
+      track: '#e4ebe3',
+      gridLine: 'rgba(39, 51, 56, 0.08)',
+      axisLine: 'rgba(39, 51, 56, 0.20)',
       tooltipBg: 'rgba(255, 255, 255, 0.98)',
-      tooltipBorder: '#cbd5e1',
-      tooltipText: '#0f172a',
-      zoomBg: 'rgba(241, 245, 249, 0.85)',
-      zoomFiller: 'rgba(2, 132, 199, 0.14)',
-      zoomBorder: '#cbd5e1',
-      polarSplit: 'rgba(15, 23, 42, 0.09)',
+      tooltipBorder: '#c5d1c4',
+      tooltipText: '#1d272b',
+      zoomBg: 'rgba(239, 243, 238, 0.85)',
+      zoomFiller: 'rgba(43, 87, 72, 0.14)',
+      zoomBorder: '#c5d1c4',
+      zoomHandle: '#2B5748',
+      polarSplit: 'rgba(39, 51, 56, 0.10)',
+      // Paleta harmonizada Light (alto contraste em fundo branco)
+      a: '#b57f2a',
+      b: '#4b744f',
+      c: '#2b6e6b',
+      n: '#2B5748',
+      p: '#2B5748',
+      q: '#b57f2a',
+      s: '#2b6e6b',
+      fp: '#2B5748',
+      freq: '#2B5748',
+      freqArea: 'rgba(43, 87, 72, 0.10)',
+      pArea: 'rgba(43, 87, 72, 0.08)',
+      oscV: '#2B5748',
+      oscI: '#b57f2a',
     };
   }
 
@@ -140,19 +154,17 @@
   }
 
   // --------------------------------------------------------------------------
-  // 1. Gauge de Fator de Potência Total (Tempo Real)
+  // 1. Medidor de Fator de Potência — Arco Minimalista Progressivo (0 a 1)
   // --------------------------------------------------------------------------
-  function updateFpGauge(domId, { fp, qKvar, sKva, fpMin = 0.92 } = {}) {
-    lastRenderers.set(domId, () => updateFpGauge(domId, { fp, qKvar, sKva, fpMin }));
+  function updateFpGauge(domId, { fp, qKvar, sKva } = {}) {
+    lastRenderers.set(domId, () => updateFpGauge(domId, { fp, qKvar, sKva }));
     const chart = getOrCreate(domId);
     if (!chart) return;
 
     const tk = themeTokens();
-    const val = typeof fp === 'number' && Number.isFinite(fp) ? Math.max(0, Math.min(1, fp)) : 0;
-    const limite = typeof fpMin === 'number' && Number.isFinite(fpMin) ? Math.max(0.05, Math.min(0.99, fpMin)) : 0.92;
-    const nat = global.QeeFmt ? global.QeeFmt.fpNatureza(qKvar, fp) : { label: '' };
-    const lowLoad = typeof sKva === 'number' && sKva < 0.005;
-    const detailColor = lowLoad ? tk.muted : val < limite ? COLORS.alert : COLORS.ok;
+    const hasLoad = global.QeeFmt ? global.QeeFmt.hasLoad(sKva) : typeof sKva === 'number' && sKva >= 0.005;
+    const val = hasLoad && typeof fp === 'number' && Number.isFinite(fp) ? Math.max(0, Math.min(1, fp)) : 0;
+    const nat = global.QeeFmt ? global.QeeFmt.fpNatureza(qKvar, fp, sKva) : { label: '' };
 
     chart.setOption(
       {
@@ -170,52 +182,50 @@
             axisLine: {
               roundCap: true,
               lineStyle: {
-                width: 11,
-                color: [
-                  [Math.max(0.02, limite - 0.04), COLORS.alert],
-                  [limite, COLORS.warn],
-                  [1, COLORS.ok],
-                ],
+                width: 10,
+                color: [[1, tk.track]],
               },
             },
-            pointer: {
-              icon: 'triangle',
-              length: 9,
-              width: 9,
-              offsetCenter: [0, '-82%'],
-              itemStyle: { color: tk.textStrong },
+            progress: {
+              show: hasLoad,
+              roundCap: true,
+              width: 10,
+              itemStyle: {
+                color: tk.fp,
+              },
             },
+            pointer: { show: false },
             anchor: { show: false },
             axisTick: {
-              distance: -11,
+              distance: -10,
               length: 4,
-              lineStyle: { color: tk.textStrong, width: 1, opacity: 0.35 },
+              lineStyle: { color: tk.muted, width: 1, opacity: 0.4 },
             },
             splitLine: {
-              distance: -11,
-              length: 8,
-              lineStyle: { color: tk.textStrong, width: 1.5, opacity: 0.5 },
+              distance: -10,
+              length: 7,
+              lineStyle: { color: tk.muted, width: 1.5, opacity: 0.55 },
             },
             axisLabel: { show: false },
             title: {
               offsetCenter: [0, '26%'],
               fontSize: 11,
-              fontWeight: 600,
-              color: tk.text,
+              fontWeight: 500,
+              color: tk.muted,
             },
             detail: {
               valueAnimation: false,
               fontSize: 22,
               fontWeight: 700,
               fontFamily: 'JetBrains Mono, ui-monospace, monospace',
-              color: detailColor,
+              color: hasLoad ? tk.textStrong : tk.muted,
               offsetCenter: [0, '-4%'],
-              formatter: (v) => (lowLoad ? '—' : fmt(v, 3)),
+              formatter: (v) => (hasLoad ? fmt(v, 3) : '—'),
             },
             data: [
               {
                 value: val,
-                name: lowLoad ? 'Sem carga' : nat.label,
+                name: hasLoad ? nat.label : 'Sem carga',
               },
             ],
           },
@@ -226,7 +236,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 2. Forma de Onda — Tensão e Corrente (Tempo Real)
+  // 2. Forma de Onda — Osciloscópio Minimalista (Tensão fósforo + Corrente cobre)
   // --------------------------------------------------------------------------
   function updateOscilloscope(domId, formaOnda, enabledChannels = { v_a: true, i_a: true }) {
     lastRenderers.set(domId, () => updateOscilloscope(domId, formaOnda, enabledChannels));
@@ -241,12 +251,12 @@
 
     const taxaHz = Number(formaOnda.taxa_hz) || 7680;
     const channelDefs = [
-      { key: 'v_a', name: 'Va (V)', color: COLORS.a, yAxisIndex: 0, width: 2.2, type: 'solid' },
-      { key: 'v_b', name: 'Vb (V)', color: COLORS.b, yAxisIndex: 0, width: 2.0, type: 'solid' },
-      { key: 'v_c', name: 'Vc (V)', color: COLORS.c, yAxisIndex: 0, width: 2.0, type: 'solid' },
-      { key: 'i_a', name: 'Ia (A)', color: '#38bdf8', yAxisIndex: 1, width: 2.0, type: 'dashed' },
-      { key: 'i_b', name: 'Ib (A)', color: '#2dd4bf', yAxisIndex: 1, width: 1.8, type: 'dashed' },
-      { key: 'i_c', name: 'Ic (A)', color: '#f472b6', yAxisIndex: 1, width: 1.8, type: 'dashed' },
+      { key: 'v_a', name: 'Va (V)', color: tk.oscV, yAxisIndex: 0, width: 2.2, type: 'solid' },
+      { key: 'v_b', name: 'Vb (V)', color: tk.c, yAxisIndex: 0, width: 2.0, type: 'solid' },
+      { key: 'v_c', name: 'Vc (V)', color: tk.n, yAxisIndex: 0, width: 2.0, type: 'solid' },
+      { key: 'i_a', name: 'Ia (A)', color: tk.oscI, yAxisIndex: 1, width: 2.0, type: 'dashed' },
+      { key: 'i_b', name: 'Ib (A)', color: '#8ab8a8', yAxisIndex: 1, width: 1.8, type: 'dashed' },
+      { key: 'i_c', name: 'Ic (A)', color: '#c49b76', yAxisIndex: 1, width: 1.8, type: 'dashed' },
     ];
 
     let maxLen = 0;
@@ -341,7 +351,7 @@
             show: hasVoltage,
             name: 'Tensão (V)',
             nameGap: 10,
-            nameTextStyle: { color: COLORS.a, fontSize: 11, padding: [0, 0, 0, 8] },
+            nameTextStyle: { color: tk.oscV, fontSize: 11, padding: [0, 0, 0, 8] },
             axisLabel: { color: tk.muted, fontSize: 10 },
             axisLine: { show: true, lineStyle: { color: tk.axisLine } },
             splitLine: { lineStyle: { color: tk.gridLine } },
@@ -351,7 +361,7 @@
             show: hasCurrent,
             name: 'Corrente (A)',
             nameGap: 10,
-            nameTextStyle: { color: '#38bdf8', fontSize: 11, padding: [0, 8, 0, 0] },
+            nameTextStyle: { color: tk.oscI, fontSize: 11, padding: [0, 8, 0, 0] },
             axisLabel: { color: tk.muted, fontSize: 10 },
             axisLine: { show: true, lineStyle: { color: tk.axisLine } },
             splitLine: { show: !hasVoltage, lineStyle: { color: tk.gridLine } },
@@ -364,15 +374,15 @@
   }
 
   // --------------------------------------------------------------------------
-  // 3. Diagrama Fasorial Trifásico (Assimetria entre Fases)
+  // 3. Diagrama Fasorial Trifásico (Auto-escalado aos valores reais medidos)
   // --------------------------------------------------------------------------
   function normalizeAngle360(deg) {
     if (typeof deg !== 'number' || !Number.isFinite(deg)) return 0;
     return ((deg % 360) + 360) % 360;
   }
 
-  function updatePhasor(domId, { fases, tensaoNominal = 127.0 } = {}) {
-    lastRenderers.set(domId, () => updatePhasor(domId, { fases, tensaoNominal }));
+  function updatePhasor(domId, { fases } = {}) {
+    lastRenderers.set(domId, () => updatePhasor(domId, { fases }));
     const chart = getOrCreate(domId);
     if (!chart || !fases) return;
 
@@ -380,17 +390,19 @@
     const vList = [fases.a.v_rms, fases.b.v_rms, fases.c.v_rms].map((x) => Math.max(0, Number(x) || 0));
     const iList = [fases.a.i_rms, fases.b.i_rms, fases.c.i_rms].map((x) => Math.max(0, Number(x) || 0));
 
-    const vScale = Math.max(tensaoNominal * 1.15, ...vList.map((v) => v * 1.08), 1);
-    const iScale = Math.max(...iList.map((i) => i * 1.15), 0.1);
+    const vMax = Math.max(...vList);
+    const iMax = Math.max(...iList);
+    const vScale = Math.max(vMax * 1.12, 5.0);
+    const iScale = Math.max(iMax * 1.15, 0.05);
 
     const vectors = [
-      { label: 'Va', kind: 'Tensão', unit: 'V', digits: 1, mag: fases.a.v_rms, deg: fases.a.angulo_v_deg, r: Math.min(1.0, (fases.a.v_rms || 0) / vScale), theta: normalizeAngle360(fases.a.angulo_v_deg), color: COLORS.a, dashed: false },
-      { label: 'Vb', kind: 'Tensão', unit: 'V', digits: 1, mag: fases.b.v_rms, deg: fases.b.angulo_v_deg, r: Math.min(1.0, (fases.b.v_rms || 0) / vScale), theta: normalizeAngle360(fases.b.angulo_v_deg), color: COLORS.b, dashed: false },
-      { label: 'Vc', kind: 'Tensão', unit: 'V', digits: 1, mag: fases.c.v_rms, deg: fases.c.angulo_v_deg, r: Math.min(1.0, (fases.c.v_rms || 0) / vScale), theta: normalizeAngle360(fases.c.angulo_v_deg), color: COLORS.c, dashed: false },
-      { label: 'Ia', kind: 'Corrente', unit: 'A', digits: 2, mag: fases.a.i_rms, deg: fases.a.angulo_i_deg, r: Math.min(0.76, ((fases.a.i_rms || 0) / iScale) * 0.72), theta: normalizeAngle360(fases.a.angulo_i_deg), color: COLORS.a, dashed: true },
-      { label: 'Ib', kind: 'Corrente', unit: 'A', digits: 2, mag: fases.b.i_rms, deg: fases.b.angulo_i_deg, r: Math.min(0.76, ((fases.b.i_rms || 0) / iScale) * 0.72), theta: normalizeAngle360(fases.b.angulo_i_deg), color: COLORS.b, dashed: true },
-      { label: 'Ic', kind: 'Corrente', unit: 'A', digits: 2, mag: fases.c.i_rms, deg: fases.c.angulo_i_deg, r: Math.min(0.76, ((fases.c.i_rms || 0) / iScale) * 0.72), theta: normalizeAngle360(fases.c.angulo_i_deg), color: COLORS.c, dashed: true },
-    ];
+      { label: 'Va', kind: 'Tensão', unit: 'V', digits: 1, active: fases.a.v_rms >= 5.0, mag: fases.a.v_rms, deg: fases.a.angulo_v_deg, r: Math.min(1.0, (fases.a.v_rms || 0) / vScale), theta: normalizeAngle360(fases.a.angulo_v_deg), color: tk.a, dashed: false },
+      { label: 'Vb', kind: 'Tensão', unit: 'V', digits: 1, active: fases.b.v_rms >= 5.0, mag: fases.b.v_rms, deg: fases.b.angulo_v_deg, r: Math.min(1.0, (fases.b.v_rms || 0) / vScale), theta: normalizeAngle360(fases.b.angulo_v_deg), color: tk.b, dashed: false },
+      { label: 'Vc', kind: 'Tensão', unit: 'V', digits: 1, active: fases.c.v_rms >= 5.0, mag: fases.c.v_rms, deg: fases.c.angulo_v_deg, r: Math.min(1.0, (fases.c.v_rms || 0) / vScale), theta: normalizeAngle360(fases.c.angulo_v_deg), color: tk.c, dashed: false },
+      { label: 'Ia', kind: 'Corrente', unit: 'A', digits: 2, active: fases.a.i_rms >= 0.02, mag: fases.a.i_rms, deg: fases.a.angulo_i_deg, r: Math.min(0.76, ((fases.a.i_rms || 0) / iScale) * 0.72), theta: normalizeAngle360(fases.a.angulo_i_deg), color: tk.a, dashed: true },
+      { label: 'Ib', kind: 'Corrente', unit: 'A', digits: 2, active: fases.b.i_rms >= 0.02, mag: fases.b.i_rms, deg: fases.b.angulo_i_deg, r: Math.min(0.76, ((fases.b.i_rms || 0) / iScale) * 0.72), theta: normalizeAngle360(fases.b.angulo_i_deg), color: tk.b, dashed: true },
+      { label: 'Ic', kind: 'Corrente', unit: 'A', digits: 2, active: fases.c.i_rms >= 0.02, mag: fases.c.i_rms, deg: fases.c.angulo_i_deg, r: Math.min(0.76, ((fases.c.i_rms || 0) / iScale) * 0.72), theta: normalizeAngle360(fases.c.angulo_i_deg), color: tk.c, dashed: true },
+    ].filter((v) => v.active);
 
     chart.setOption(
       {
@@ -520,7 +532,7 @@
             itemStyle: { opacity: 0.01 },
             emphasis: {
               scale: 1.4,
-              itemStyle: { opacity: 0.9, borderWidth: 2, borderColor: '#fff' },
+              itemStyle: { opacity: 0.9, borderWidth: 2, borderColor: '#edf2ec' },
             },
             data: vectors.map((v) => ({
               value: [v.r, v.theta],
@@ -535,14 +547,14 @@
   }
 
   // --------------------------------------------------------------------------
-  // 4. Espectro Harmônico (2ª a 25ª ordem) — Aba Harmônicos
+  // 4. Espectro Harmônico (2ª a 25ª ordem) — Exibição Neutra
   // --------------------------------------------------------------------------
   function updateHarmonicsSpectrum(
     domId,
-    { harmonicas, kind = 'v', phases = { a: true, b: true, c: true }, thdLimit = null, fNom = 60.0 } = {}
+    { harmonicas, kind = 'v', phases = { a: true, b: true, c: true }, fNom = 60.0 } = {}
   ) {
     lastRenderers.set(domId, () =>
-      updateHarmonicsSpectrum(domId, { harmonicas, kind, phases, thdLimit, fNom })
+      updateHarmonicsSpectrum(domId, { harmonicas, kind, phases, fNom })
     );
     const chart = getOrCreate(domId);
     if (!chart) return;
@@ -557,9 +569,9 @@
     const xLabels = ordersArr.map((o) => `H${o}`);
 
     const phaseSpecs = [
-      { key: 'a', field: `${kind}_a`, name: kind === 'v' ? 'Va' : 'Ia', color: COLORS.a },
-      { key: 'b', field: `${kind}_b`, name: kind === 'v' ? 'Vb' : 'Ib', color: COLORS.b },
-      { key: 'c', field: `${kind}_c`, name: kind === 'v' ? 'Vc' : 'Ic', color: COLORS.c },
+      { key: 'a', field: `${kind}_a`, name: kind === 'v' ? 'Va' : 'Ia', color: tk.a },
+      { key: 'b', field: `${kind}_b`, name: kind === 'v' ? 'Vb' : 'Ib', color: tk.b },
+      { key: 'c', field: `${kind}_c`, name: kind === 'v' ? 'Vc' : 'Ic', color: tk.c },
     ];
 
     const series = [];
@@ -579,22 +591,6 @@
     if (series.length === 0) {
       chart.clear();
       return;
-    }
-
-    if (typeof thdLimit === 'number' && Number.isFinite(thdLimit) && thdLimit > 0) {
-      series[0].markLine = {
-        symbol: 'none',
-        silent: true,
-        lineStyle: { color: COLORS.limit, type: 'dashed', width: 1.5 },
-        label: {
-          color: COLORS.limit,
-          fontSize: 11,
-          fontWeight: 600,
-          position: 'insideEndTop',
-          formatter: `Limite THD (${fmt(thdLimit, 1)}%)`,
-        },
-        data: [{ yAxis: thdLimit }],
-      };
     }
 
     chart.setOption(
@@ -647,7 +643,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 5. Gráficos Históricos Interativos com Zoom (Aba Histórico)
+  // 5. Gráficos Históricos Interativos com Zoom (Auto-escalados e Neutros)
   // --------------------------------------------------------------------------
   function historyCommonDataZoom(tk) {
     return [
@@ -660,7 +656,7 @@
         borderColor: tk.zoomBorder,
         backgroundColor: tk.zoomBg,
         fillerColor: tk.zoomFiller,
-        handleStyle: { color: '#38bdf8' },
+        handleStyle: { color: tk.zoomHandle },
         textStyle: { color: tk.muted, fontSize: 10 },
       },
     ];
@@ -702,10 +698,11 @@
         params.forEach((p) => {
           const unit = unitBySeries[p.seriesName] || '';
           const dig = digitsBySeries[p.seriesName] ?? 2;
+          const formatted = p.value === null || p.value === undefined ? '—' : `${fmt(p.value, dig)}${unit ? ' ' + unit : ''}`;
           lines.push(
             `<div style="display:flex;justify-content:space-between;gap:14px;">` +
               `<span>${p.marker}${p.seriesName}</span>` +
-              `<strong style="font-family:JetBrains Mono,monospace;">${fmt(p.value, dig)}${unit ? ' ' + unit : ''}</strong>` +
+              `<strong style="font-family:JetBrains Mono,monospace;">${formatted}</strong>` +
             `</div>`
           );
         });
@@ -714,8 +711,8 @@
     });
   }
 
-  function updateHistoryVoltage(domId, { pontos = [], limites = null } = {}) {
-    lastRenderers.set(domId, () => updateHistoryVoltage(domId, { pontos, limites }));
+  function updateHistoryVoltage(domId, { pontos = [] } = {}) {
+    lastRenderers.set(domId, () => updateHistoryVoltage(domId, { pontos }));
     const chart = getOrCreate(domId);
     if (!chart) return;
     if (!pontos.length) {
@@ -726,12 +723,6 @@
     const tk = themeTokens();
     const spanMs = new Date(pontos[pontos.length - 1].timestamp) - new Date(pontos[0].timestamp);
     const xData = pontos.map((p) => formatHistAxisTime(p.timestamp, spanMs));
-
-    const markData = [];
-    if (limites) {
-      markData.push({ yAxis: limites.tensao_min_v, name: 'Mín' });
-      markData.push({ yAxis: limites.tensao_max_v, name: 'Máx' });
-    }
 
     chart.setOption(
       {
@@ -762,26 +753,9 @@
           splitLine: { lineStyle: { color: tk.gridLine } },
         },
         series: [
-          {
-            name: 'Va (V)',
-            type: 'line',
-            showSymbol: pontos.length <= 40,
-            symbolSize: 4,
-            itemStyle: { color: COLORS.a },
-            lineStyle: { width: 2 },
-            data: pontos.map((p) => p.fases.a.v_rms),
-            markLine: markData.length
-              ? {
-                  symbol: 'none',
-                  silent: true,
-                  lineStyle: { color: COLORS.limit, type: 'dashed', width: 1.2, opacity: 0.75 },
-                  label: { color: COLORS.limit, fontSize: 10, position: 'insideEndTop', formatter: '{b}: {c} V' },
-                  data: markData,
-                }
-              : undefined,
-          },
-          { name: 'Vb (V)', type: 'line', showSymbol: pontos.length <= 40, symbolSize: 4, itemStyle: { color: COLORS.b }, lineStyle: { width: 2 }, data: pontos.map((p) => p.fases.b.v_rms) },
-          { name: 'Vc (V)', type: 'line', showSymbol: pontos.length <= 40, symbolSize: 4, itemStyle: { color: COLORS.c }, lineStyle: { width: 2 }, data: pontos.map((p) => p.fases.c.v_rms) },
+          { name: 'Va (V)', type: 'line', showSymbol: pontos.length <= 40, symbolSize: 4, itemStyle: { color: tk.a }, lineStyle: { width: 2 }, data: pontos.map((p) => p.fases.a.v_rms) },
+          { name: 'Vb (V)', type: 'line', showSymbol: pontos.length <= 40, symbolSize: 4, itemStyle: { color: tk.b }, lineStyle: { width: 2 }, data: pontos.map((p) => p.fases.b.v_rms) },
+          { name: 'Vc (V)', type: 'line', showSymbol: pontos.length <= 40, symbolSize: 4, itemStyle: { color: tk.c }, lineStyle: { width: 2 }, data: pontos.map((p) => p.fases.c.v_rms) },
         ],
       },
       true
@@ -830,18 +804,18 @@
           splitLine: { lineStyle: { color: tk.gridLine } },
         },
         series: [
-          { name: 'Ia (A)', type: 'line', showSymbol: pontos.length <= 40, symbolSize: 4, itemStyle: { color: COLORS.a }, lineStyle: { width: 2 }, data: pontos.map((p) => p.fases.a.i_rms) },
-          { name: 'Ib (A)', type: 'line', showSymbol: pontos.length <= 40, symbolSize: 4, itemStyle: { color: COLORS.b }, lineStyle: { width: 2 }, data: pontos.map((p) => p.fases.b.i_rms) },
-          { name: 'Ic (A)', type: 'line', showSymbol: pontos.length <= 40, symbolSize: 4, itemStyle: { color: COLORS.c }, lineStyle: { width: 2 }, data: pontos.map((p) => p.fases.c.i_rms) },
-          { name: 'In Neutro (A)', type: 'line', showSymbol: pontos.length <= 40, symbolSize: 4, itemStyle: { color: COLORS.n }, lineStyle: { width: 2, type: 'dashed' }, data: pontos.map((p) => p.neutro.i_rms) },
+          { name: 'Ia (A)', type: 'line', showSymbol: pontos.length <= 40, symbolSize: 4, itemStyle: { color: tk.a }, lineStyle: { width: 2 }, data: pontos.map((p) => p.fases.a.i_rms) },
+          { name: 'Ib (A)', type: 'line', showSymbol: pontos.length <= 40, symbolSize: 4, itemStyle: { color: tk.b }, lineStyle: { width: 2 }, data: pontos.map((p) => p.fases.b.i_rms) },
+          { name: 'Ic (A)', type: 'line', showSymbol: pontos.length <= 40, symbolSize: 4, itemStyle: { color: tk.c }, lineStyle: { width: 2 }, data: pontos.map((p) => p.fases.c.i_rms) },
+          { name: 'In Neutro (A)', type: 'line', showSymbol: pontos.length <= 40, symbolSize: 4, itemStyle: { color: tk.n }, lineStyle: { width: 2, type: 'dashed' }, data: pontos.map((p) => p.neutro.i_rms) },
         ],
       },
       true
     );
   }
 
-  function updateHistoryPower(domId, { pontos = [], limites = null } = {}) {
-    lastRenderers.set(domId, () => updateHistoryPower(domId, { pontos, limites }));
+  function updateHistoryPower(domId, { pontos = [] } = {}) {
+    lastRenderers.set(domId, () => updateHistoryPower(domId, { pontos }));
     const chart = getOrCreate(domId);
     if (!chart) return;
     if (!pontos.length) {
@@ -887,33 +861,25 @@
             nameGap: 10,
             min: 0,
             max: 1.05,
-            nameTextStyle: { color: COLORS.fp, fontSize: 11 },
+            nameTextStyle: { color: tk.n, fontSize: 11 },
             axisLabel: { color: tk.muted, fontSize: 10, formatter: (v) => (v <= 1 ? v.toFixed(1) : '') },
             splitLine: { show: false },
           },
         ],
         series: [
-          { name: 'P (kW)', type: 'line', yAxisIndex: 0, showSymbol: pontos.length <= 40, symbolSize: 4, itemStyle: { color: COLORS.p }, lineStyle: { width: 2.2 }, areaStyle: { color: 'rgba(56, 189, 248, 0.08)' }, data: pontos.map((p) => p.totais.p_kw) },
-          { name: 'Q (kVAR)', type: 'line', yAxisIndex: 0, showSymbol: pontos.length <= 40, symbolSize: 4, itemStyle: { color: COLORS.q }, lineStyle: { width: 1.8 }, data: pontos.map((p) => p.totais.q_kvar) },
-          { name: 'S (kVA)', type: 'line', yAxisIndex: 0, showSymbol: pontos.length <= 40, symbolSize: 4, itemStyle: { color: COLORS.s }, lineStyle: { width: 1.8, type: 'dashed' }, data: pontos.map((p) => p.totais.s_kva) },
+          { name: 'P (kW)', type: 'line', yAxisIndex: 0, showSymbol: pontos.length <= 40, symbolSize: 4, itemStyle: { color: tk.p }, lineStyle: { width: 2.2 }, areaStyle: { color: tk.pArea }, data: pontos.map((p) => p.totais.p_kw) },
+          { name: 'Q (kVAR)', type: 'line', yAxisIndex: 0, showSymbol: pontos.length <= 40, symbolSize: 4, itemStyle: { color: tk.q }, lineStyle: { width: 1.8 }, data: pontos.map((p) => p.totais.q_kvar) },
+          { name: 'S (kVA)', type: 'line', yAxisIndex: 0, showSymbol: pontos.length <= 40, symbolSize: 4, itemStyle: { color: tk.s }, lineStyle: { width: 1.8, type: 'dashed' }, data: pontos.map((p) => p.totais.s_kva) },
           {
             name: 'FP',
             type: 'line',
             yAxisIndex: 1,
             showSymbol: pontos.length <= 40,
             symbolSize: 4,
-            itemStyle: { color: COLORS.fp },
+            connectNulls: false,
+            itemStyle: { color: tk.n },
             lineStyle: { width: 2 },
-            data: pontos.map((p) => p.totais.fp),
-            markLine: limites
-              ? {
-                  symbol: 'none',
-                  silent: true,
-                  lineStyle: { color: COLORS.limit, type: 'dashed', width: 1.2, opacity: 0.7 },
-                  label: { color: COLORS.limit, fontSize: 10, position: 'insideStartTop', formatter: 'FP mín: {c}' },
-                  data: [{ yAxis: limites.fp_min }],
-                }
-              : undefined,
+            data: pontos.map((p) => (global.QeeFmt.hasLoad(p.totais.s_kva) ? p.totais.fp : null)),
           },
         ],
       },
@@ -921,8 +887,8 @@
     );
   }
 
-  function updateHistoryQuality(domId, { pontos = [], metric = 'frequencia', limites = null } = {}) {
-    lastRenderers.set(domId, () => updateHistoryQuality(domId, { pontos, metric, limites }));
+  function updateHistoryQuality(domId, { pontos = [], metric = 'frequencia' } = {}) {
+    lastRenderers.set(domId, () => updateHistoryQuality(domId, { pontos, metric }));
     const chart = getOrCreate(domId);
     if (!chart) return;
     if (!pontos.length) {
@@ -945,30 +911,16 @@
       scale = true;
       unitMap = { 'Frequência (Hz)': 'Hz' };
       digitMap = { 'Frequência (Hz)': 3 };
-      const markData = [];
-      if (limites) {
-        markData.push({ yAxis: limites.frequencia_min_hz, name: 'Mín' });
-        markData.push({ yAxis: limites.frequencia_max_hz, name: 'Máx' });
-      }
       series = [
         {
           name: 'Frequência (Hz)',
           type: 'line',
           showSymbol: pontos.length <= 40,
           symbolSize: 4,
-          itemStyle: { color: COLORS.freq },
+          itemStyle: { color: tk.freq },
           lineStyle: { width: 2.2 },
-          areaStyle: { color: 'rgba(56, 189, 248, 0.1)' },
+          areaStyle: { color: tk.freqArea },
           data: pontos.map((p) => p.frequencia_hz),
-          markLine: markData.length
-            ? {
-                symbol: 'none',
-                silent: true,
-                lineStyle: { color: COLORS.limit, type: 'dashed', width: 1.2, opacity: 0.75 },
-                label: { color: COLORS.limit, fontSize: 10, position: 'insideEndTop', formatter: '{b}: {c} Hz' },
-                data: markData,
-              }
-            : undefined,
         },
       ];
     } else if (metric === 'thd_v') {
@@ -976,74 +928,26 @@
       unitMap = { 'THD Va': '%', 'THD Vb': '%', 'THD Vc': '%' };
       digitMap = { 'THD Va': 2, 'THD Vb': 2, 'THD Vc': 2 };
       series = [
-        {
-          name: 'THD Va',
-          type: 'line',
-          showSymbol: pontos.length <= 40,
-          itemStyle: { color: COLORS.a },
-          lineStyle: { width: 2 },
-          data: pontos.map((p) => p.fases.a.thd_v_pct),
-          markLine: limites
-            ? {
-                symbol: 'none',
-                silent: true,
-                lineStyle: { color: COLORS.limit, type: 'dashed', width: 1.2 },
-                label: { color: COLORS.limit, fontSize: 10, position: 'insideEndTop', formatter: 'Máx: {c}%' },
-                data: [{ yAxis: limites.thd_v_max_pct }],
-              }
-            : undefined,
-        },
-        { name: 'THD Vb', type: 'line', showSymbol: pontos.length <= 40, itemStyle: { color: COLORS.b }, lineStyle: { width: 2 }, data: pontos.map((p) => p.fases.b.thd_v_pct) },
-        { name: 'THD Vc', type: 'line', showSymbol: pontos.length <= 40, itemStyle: { color: COLORS.c }, lineStyle: { width: 2 }, data: pontos.map((p) => p.fases.c.thd_v_pct) },
+        { name: 'THD Va', type: 'line', showSymbol: pontos.length <= 40, itemStyle: { color: tk.a }, lineStyle: { width: 2 }, data: pontos.map((p) => p.fases.a.thd_v_pct) },
+        { name: 'THD Vb', type: 'line', showSymbol: pontos.length <= 40, itemStyle: { color: tk.b }, lineStyle: { width: 2 }, data: pontos.map((p) => p.fases.b.thd_v_pct) },
+        { name: 'THD Vc', type: 'line', showSymbol: pontos.length <= 40, itemStyle: { color: tk.c }, lineStyle: { width: 2 }, data: pontos.map((p) => p.fases.c.thd_v_pct) },
       ];
     } else if (metric === 'thd_i') {
       yName = 'THD I (%)';
       unitMap = { 'THD Ia': '%', 'THD Ib': '%', 'THD Ic': '%' };
       digitMap = { 'THD Ia': 2, 'THD Ib': 2, 'THD Ic': 2 };
       series = [
-        {
-          name: 'THD Ia',
-          type: 'line',
-          showSymbol: pontos.length <= 40,
-          itemStyle: { color: COLORS.a },
-          lineStyle: { width: 2 },
-          data: pontos.map((p) => p.fases.a.thd_i_pct),
-          markLine: limites
-            ? {
-                symbol: 'none',
-                silent: true,
-                lineStyle: { color: COLORS.limit, type: 'dashed', width: 1.2 },
-                label: { color: COLORS.limit, fontSize: 10, position: 'insideEndTop', formatter: 'Máx: {c}%' },
-                data: [{ yAxis: limites.thd_i_max_pct }],
-              }
-            : undefined,
-        },
-        { name: 'THD Ib', type: 'line', showSymbol: pontos.length <= 40, itemStyle: { color: COLORS.b }, lineStyle: { width: 2 }, data: pontos.map((p) => p.fases.b.thd_i_pct) },
-        { name: 'THD Ic', type: 'line', showSymbol: pontos.length <= 40, itemStyle: { color: COLORS.c }, lineStyle: { width: 2 }, data: pontos.map((p) => p.fases.c.thd_i_pct) },
+        { name: 'THD Ia', type: 'line', showSymbol: pontos.length <= 40, itemStyle: { color: tk.a }, lineStyle: { width: 2 }, data: pontos.map((p) => p.fases.a.thd_i_pct) },
+        { name: 'THD Ib', type: 'line', showSymbol: pontos.length <= 40, itemStyle: { color: tk.b }, lineStyle: { width: 2 }, data: pontos.map((p) => p.fases.b.thd_i_pct) },
+        { name: 'THD Ic', type: 'line', showSymbol: pontos.length <= 40, itemStyle: { color: tk.c }, lineStyle: { width: 2 }, data: pontos.map((p) => p.fases.c.thd_i_pct) },
       ];
     } else {
       yName = 'Assimetria (%)';
       unitMap = { 'Assimetria V': '%', 'Assimetria I': '%' };
       digitMap = { 'Assimetria V': 2, 'Assimetria I': 2 };
       series = [
-        {
-          name: 'Assimetria V',
-          type: 'line',
-          showSymbol: pontos.length <= 40,
-          itemStyle: { color: COLORS.a },
-          lineStyle: { width: 2.2 },
-          data: pontos.map((p) => p.totais.assimetria_v_pct),
-          markLine: limites
-            ? {
-                symbol: 'none',
-                silent: true,
-                lineStyle: { color: COLORS.limit, type: 'dashed', width: 1.2 },
-                label: { color: COLORS.limit, fontSize: 10, position: 'insideEndTop', formatter: 'Máx V: {c}%' },
-                data: [{ yAxis: limites.assimetria_v_max_pct }],
-              }
-            : undefined,
-        },
-        { name: 'Assimetria I', type: 'line', showSymbol: pontos.length <= 40, itemStyle: { color: COLORS.c }, lineStyle: { width: 2, type: 'dashed' }, data: pontos.map((p) => p.totais.assimetria_i_pct) },
+        { name: 'Assimetria V', type: 'line', showSymbol: pontos.length <= 40, itemStyle: { color: tk.a }, lineStyle: { width: 2.2 }, data: pontos.map((p) => p.totais.assimetria_v_pct) },
+        { name: 'Assimetria I', type: 'line', showSymbol: pontos.length <= 40, itemStyle: { color: tk.c }, lineStyle: { width: 2, type: 'dashed' }, data: pontos.map((p) => p.totais.assimetria_i_pct) },
       ];
     }
 
@@ -1082,7 +986,6 @@
   });
 
   global.QeeCharts = {
-    COLORS,
     resizeVisible,
     refreshAllThemes,
     updateFpGauge,

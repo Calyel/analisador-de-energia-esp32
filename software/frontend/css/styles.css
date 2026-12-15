@@ -1,42 +1,78 @@
 /* ==========================================================================
-   Analisador de Qualidade de Energia Elétrica (QEE) — Estilos Customizados
-   Tema técnico de instrumentação (Dark padrão + Light para projetor/aula)
+   Analisador de Qualidade de Energia Elétrica (QEE)
+   Design System Minimalista de Instrumentação Elétrica
+   Paleta base: #9CB080 · #618764 · #2B5748 · #273338
    ========================================================================== */
 
 :root {
   --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Cores fixas das fases (padrão visual consistente em cards e gráficos) */
-  --phase-a: #f59e0b; /* Amber 500 */
-  --phase-b: #06b6d4; /* Cyan 500 */
-  --phase-c: #a855f7; /* Purple 500 */
-  --phase-n: #10b981; /* Emerald 500 */
-  --phase-pe: #64748b; /* Slate 500 */
+  /* Paleta canônica do projeto */
+  --pal-sage: #9CB080;
+  --pal-forest: #618764;
+  --pal-pine: #2B5748;
+  --pal-charcoal: #273338;
 
-  /* Superfícies Light Mode */
-  --bg-canvas: #f1f5f9;
+  /* Light Mode coordenado (papel técnico claro + verde PCB) */
+  --bg-canvas: #f3f6f2;
   --bg-surface: #ffffff;
-  --bg-elevated: #f8fafc;
-  --border-subtle: #e2e8f0;
-  --border-strong: #cbd5e1;
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-muted: #64748b;
-  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 12px rgba(15, 23, 42, 0.03);
+  --bg-elevated: #eff3ee;
+  --bg-control: #e9efe8;
+  --border-subtle: #dce4db;
+  --border-strong: #c5d1c4;
+  --border-accent: rgba(43, 87, 72, 0.35);
+
+  --text-primary: #1d272b;
+  --text-secondary: #4a5c57;
+  --text-muted: #6c7f78;
+
+  --accent-primary: #2B5748;
+  --accent-mid: #618764;
+  --accent-soft: rgba(97, 135, 100, 0.14);
+
+  /* Cores de fase harmonizadas para fundo claro */
+  --phase-a: #b57f2a;
+  --phase-b: #4b744f;
+  --phase-c: #2b6e6b;
+  --phase-n: #2B5748;
+  --phase-pe: #6c7f78;
+
+  --status-ok: #2B5748;
+  --status-alert: #c0524c;
+
+  --shadow-card: 0 1px 2px rgba(29, 39, 43, 0.04);
 }
 
 html.dark {
-  /* Superfícies Dark Instrumentation Mode */
-  --bg-canvas: #080d16;
-  --bg-surface: #0f172a;
-  --bg-elevated: #162033;
-  --border-subtle: #1e293b;
-  --border-strong: #334155;
-  --text-primary: #f1f5f9;
-  --text-secondary: #94a3b8;
-  --text-muted: #64748b;
-  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.35), 0 6px 20px rgba(0, 0, 0, 0.22);
+  /* Dark Mode baseado na paleta #273338 / #2B5748 / #618764 / #9CB080 */
+  --bg-canvas: #1a2327;
+  --bg-surface: #273338;
+  --bg-elevated: #202b2f;
+  --bg-control: #1d272b;
+  --border-subtle: #334349;
+  --border-strong: #41555c;
+  --border-accent: #2B5748;
+
+  --text-primary: #edf2ec;
+  --text-secondary: #a5b6af;
+  --text-muted: #7c9088;
+
+  --accent-primary: #9CB080;
+  --accent-mid: #618764;
+  --accent-soft: rgba(156, 176, 128, 0.13);
+
+  /* Cores de fase harmonizadas com o tema escuro sage/pinho */
+  --phase-a: #d9a85b; /* Cobre / Latão (L1) */
+  --phase-b: #9CB080; /* Verde Fósforo da paleta (L2) */
+  --phase-c: #70aaa6; /* Azul-Petróleo Mineral (L3) */
+  --phase-n: #618764; /* Verde Circuito da paleta (Neutro) */
+  --phase-pe: #7c9088;
+
+  --status-ok: #9CB080;
+  --status-alert: #e07a73;
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24);
 }
 
 [x-cloak] {
@@ -57,18 +93,18 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Números tabulares rigorosos para evitar tremor horizontal no polling 1 Hz */
+/* Números tabulares rigorosos para leituras estáveis sem tremor */
 .font-mono-num {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
 }
 
-/* Cards de instrumentação */
+/* Superfícies minimalistas */
 .qee-card {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  border-radius: 0.875rem;
+  border-radius: 0.75rem;
   box-shadow: var(--shadow-card);
   transition: border-color 0.2s ease, background-color 0.2s ease;
 }
@@ -76,44 +112,179 @@ body {
 .qee-card-elevated {
   background-color: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
-  border-radius: 0.75rem;
+  border-radius: 0.5rem;
 }
 
-/* Barras de identificação de fase */
-.phase-accent-a {
-  border-top: 3px solid var(--phase-a);
-}
-.phase-accent-b {
-  border-top: 3px solid var(--phase-b);
-}
-.phase-accent-c {
-  border-top: 3px solid var(--phase-c);
-}
-.phase-accent-n {
-  border-top: 3px solid var(--phase-n);
+.qee-control {
+  background-color: var(--bg-control);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
 }
 
-/* Ponto pulsante para telemetria ao vivo */
+.qee-input {
+  background-color: var(--bg-control);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  border-radius: 0.5rem;
+  transition: border-color 0.15s ease;
+}
+
+.qee-input:focus {
+  outline: none;
+  border-color: var(--accent-primary);
+}
+
+/* Botões alinhados à paleta */
+.qee-btn-primary {
+  background-color: #2B5748;
+  color: #edf2ec;
+  border: 1px solid #618764;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.qee-btn-primary:hover:not(:disabled) {
+  background-color: #366a58;
+  border-color: #9CB080;
+}
+
+.qee-btn-accent {
+  background-color: #618764;
+  color: #f6faf5;
+  border: 1px solid transparent;
+  transition: background-color 0.15s ease;
+}
+
+.qee-btn-accent:hover:not(:disabled) {
+  background-color: #527555;
+}
+
+.qee-btn-ghost {
+  background-color: var(--bg-control);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.qee-btn-ghost:hover:not(:disabled) {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+/* Segmento de abas/filtros */
+.qee-segment {
+  background-color: var(--bg-control);
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.5rem;
+  padding: 2px;
+}
+
+.qee-segment-active {
+  background-color: var(--bg-surface);
+  color: var(--accent-primary);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+
+html.dark .qee-segment-active {
+  background-color: #2B5748;
+  color: #edf2ec;
+}
+
+.qee-segment-idle {
+  color: var(--text-muted);
+}
+
+.qee-segment-idle:hover {
+  color: var(--text-primary);
+}
+
+/* Texto & cor de fase */
+.text-qee-primary { color: var(--text-primary); }
+.text-qee-secondary { color: var(--text-secondary); }
+.text-qee-muted { color: var(--text-muted); }
+.text-qee-accent { color: var(--accent-primary); }
+.border-qee { border-color: var(--border-subtle); }
+
+.phase-dot-a { background-color: var(--phase-a); }
+.phase-dot-b { background-color: var(--phase-b); }
+.phase-dot-c { background-color: var(--phase-c); }
+.phase-dot-n { background-color: var(--phase-n); }
+
+.phase-text-a { color: var(--phase-a); }
+.phase-text-b { color: var(--phase-b); }
+.phase-text-c { color: var(--phase-c); }
+.phase-text-n { color: var(--phase-n); }
+
+/* Filetes discretos de identificação de fase (2px minimalista) */
+.phase-accent-a { border-top: 2px solid var(--phase-a); }
+.phase-accent-b { border-top: 2px solid var(--phase-b); }
+.phase-accent-c { border-top: 2px solid var(--phase-c); }
+.phase-accent-n { border-top: 2px solid var(--phase-n); }
+
+/* Cabeçalho fixo com grade sutil de osciloscópio */
+.qee-header {
+  background-color: rgba(243, 246, 242, 0.92);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+html.dark .qee-header {
+  background-color: rgba(26, 35, 39, 0.94);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.osc-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(156, 176, 128, 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(156, 176, 128, 0.055) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+/* Aba ativa da navegação principal */
+.qee-nav-tab {
+  color: var(--text-muted);
+  border-bottom: 2px solid transparent;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.qee-nav-tab:hover {
+  color: var(--text-primary);
+}
+
+.qee-nav-tab-active {
+  color: var(--accent-primary);
+  border-bottom: 2px solid var(--accent-primary);
+}
+
+/* Status pills (Conformidade) */
+.qee-badge-ok {
+  background-color: rgba(97, 135, 100, 0.18);
+  color: var(--status-ok);
+  border-color: rgba(156, 176, 128, 0.35);
+}
+
+.qee-badge-alert {
+  background-color: rgba(224, 122, 115, 0.16);
+  color: var(--status-alert);
+  border-color: rgba(224, 122, 115, 0.35);
+}
+
+.qee-badge-neutral {
+  background-color: rgba(124, 144, 136, 0.14);
+  color: var(--text-secondary);
+  border-color: var(--border-subtle);
+}
+
+/* Ponto pulsante discreto de telemetria ao vivo */
 @keyframes qee-pulse-ring {
-  0% {
-    transform: scale(0.85);
-    opacity: 0.75;
-  }
-  70% {
-    transform: scale(2.1);
-    opacity: 0;
-  }
-  100% {
-    transform: scale(2.1);
-    opacity: 0;
-  }
+  0% { transform: scale(0.85); opacity: 0.7; }
+  70% { transform: scale(2.0); opacity: 0; }
+  100% { transform: scale(2.0); opacity: 0; }
 }
 
 .live-dot {
   position: relative;
   display: inline-flex;
-  width: 0.5rem;
-  height: 0.5rem;
+  width: 0.45rem;
+  height: 0.45rem;
 }
 
 .live-dot::before {
@@ -122,7 +293,7 @@ body {
   inset: 0;
   border-radius: 9999px;
   background: currentColor;
-  animation: qee-pulse-ring 1.8s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+  animation: qee-pulse-ring 2s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
 }
 
 .live-dot > span {
@@ -139,10 +310,28 @@ body {
   position: relative;
 }
 
-/* Scrollbar discreta para tabelas técnicas */
+/* Linhas de tabela */
+.qee-table thead {
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+}
+
+.qee-table tbody tr {
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.qee-table tbody tr:last-child {
+  border-bottom: none;
+}
+
+.qee-table tbody tr:hover {
+  background-color: rgba(156, 176, 128, 0.05);
+}
+
+/* Scrollbar discreta */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
 
 ::-webkit-scrollbar-track {
@@ -150,46 +339,30 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.35);
+  background: rgba(156, 176, 128, 0.25);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.55);
+  background: rgba(156, 176, 128, 0.45);
 }
 
-/* Inputs numéricos e datetime-local limpos */
+input[type='number'] {
+  -moz-appearance: textfield;
+}
+
 input[type='number']::-webkit-inner-spin-button,
 input[type='number']::-webkit-outer-spin-button {
-  opacity: 0.55;
+  -webkit-appearance: none;
+  margin: 0;
 }
 
-html.dark input[type='datetime-local'] {
+html.dark input,
+html.dark select {
   color-scheme: dark;
 }
 
-html:not(.dark) input[type='datetime-local'] {
+html:not(.dark) input,
+html:not(.dark) select {
   color-scheme: light;
-}
-
-/* Cabeçalho fixo com contraste garantido em Dark e Light */
-.qee-header {
-  background-color: rgba(255, 255, 255, 0.92);
-}
-
-html.dark .qee-header {
-  background-color: rgba(11, 18, 32, 0.94);
-}
-
-/* Fundo sutil de grade técnica no cabeçalho */
-.tech-grid-bg {
-  background-image:
-    linear-gradient(to right, rgba(148, 163, 184, 0.05) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(148, 163, 184, 0.05) 1px, transparent 1px);
-  background-size: 24px 24px;
-}
-
-/* Transição suave para barras de progresso */
-.bar-smooth {
-  transition: width 0.35s cubic-bezier(0.4, 0, 0.2, 1), left 0.35s cubic-bezier(0.4, 0, 0.2, 1);
 }

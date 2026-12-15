@@ -195,23 +195,25 @@
         }
 
         this.$nextTick(() => {
-          global.QeeCharts.resizeVisible();
-          if (tab === 'realtime') {
-            this.renderRealtimeCharts();
-          } else if (tab === 'harmonics') {
-            this.renderHarmonicsCharts();
-          } else if (tab === 'history') {
-            if (!this.historico || this.histLoadedForDevice !== this.selectedDeviceId) {
-              this.loadHistorico();
-            } else {
-              this.renderHistoryCharts();
+          requestAnimationFrame(() => {
+            global.QeeCharts.resizeVisible();
+            if (tab === 'realtime') {
+              this.renderRealtimeCharts();
+            } else if (tab === 'harmonics') {
+              this.renderHarmonicsCharts();
+            } else if (tab === 'history') {
+              if (!this.historico || this.histLoadedForDevice !== this.selectedDeviceId) {
+                this.loadHistorico();
+              } else {
+                this.renderHistoryCharts();
+              }
+            } else if (tab === 'compliance') {
+              if (!this.conformidade) {
+                this.loadConformidade();
+              }
+              this.loadRelatorios();
             }
-          } else if (tab === 'compliance') {
-            if (!this.conformidade) {
-              this.loadConformidade();
-            }
-            this.loadRelatorios();
-          }
+          });
         });
       },
 
@@ -370,14 +372,11 @@
       renderRealtimeCharts() {
         if (!this.atual) return;
         const a = this.atual;
-        const lim = this.limites;
-        const vNom = (lim && lim.tensao_nominal_v) || (this.selectedDevice && this.selectedDevice.tensao_nominal_v) || 127.0;
 
         global.QeeCharts.updateFpGauge('chart-fp-gauge', {
           fp: a.totais.fp,
           qKvar: a.totais.q_kvar,
           sKva: a.totais.s_kva,
-          fpMin: lim ? lim.fp_min : 0.92,
         });
 
         const wf = this.activeWaveform;
@@ -387,7 +386,6 @@
 
         global.QeeCharts.updatePhasor('chart-phasor', {
           fases: a.fases,
-          tensaoNominal: vNom,
         });
       },
 
@@ -424,12 +422,12 @@
         const wf = this.activeWaveform;
         if (!wf) return [];
         const defs = [
-          { key: 'v_a', label: 'Va', color: '#f59e0b' },
-          { key: 'i_a', label: 'Ia', color: '#38bdf8' },
-          { key: 'v_b', label: 'Vb', color: '#06b6d4' },
-          { key: 'i_b', label: 'Ib', color: '#2dd4bf' },
-          { key: 'v_c', label: 'Vc', color: '#a855f7' },
-          { key: 'i_c', label: 'Ic', color: '#f472b6' },
+          { key: 'v_a', label: 'Va', color: '#9CB080' },
+          { key: 'i_a', label: 'Ia', color: '#d9a85b' },
+          { key: 'v_b', label: 'Vb', color: '#70aaa6' },
+          { key: 'i_b', label: 'Ib', color: '#8ab8a8' },
+          { key: 'v_c', label: 'Vc', color: '#618764' },
+          { key: 'i_c', label: 'Ic', color: '#c49b76' },
         ];
         return defs.filter((d) => Array.isArray(wf[d.key]) && wf[d.key].length > 0);
       },
@@ -438,9 +436,9 @@
         if (!this.atual) return [];
         const f = this.atual.fases;
         return [
-          { key: 'a', label: 'Fase A', accent: 'phase-accent-a', dot: 'bg-amber-400', text: 'text-amber-500 dark:text-amber-400', data: f.a },
-          { key: 'b', label: 'Fase B', accent: 'phase-accent-b', dot: 'bg-cyan-400', text: 'text-cyan-500 dark:text-cyan-400', data: f.b },
-          { key: 'c', label: 'Fase C', accent: 'phase-accent-c', dot: 'bg-purple-400', text: 'text-purple-500 dark:text-purple-400', data: f.c },
+          { key: 'a', label: 'Fase A', code: 'L1', accent: 'phase-accent-a', dot: 'phase-dot-a', text: 'phase-text-a', data: f.a },
+          { key: 'b', label: 'Fase B', code: 'L2', accent: 'phase-accent-b', dot: 'phase-dot-b', text: 'phase-text-b', data: f.b },
+          { key: 'c', label: 'Fase C', code: 'L3', accent: 'phase-accent-c', dot: 'phase-dot-c', text: 'phase-text-c', data: f.c },
         ];
       },
 
@@ -473,19 +471,11 @@
         if (!this.atual || !this.hasHarmonicsData()) return;
         const lim = this.limites;
         const fNom = (lim && lim.frequencia_nominal_hz) || (this.selectedDevice && this.selectedDevice.frequencia_nominal_hz) || 60.0;
-        const thdLimit = lim
-          ? this.harmKind === 'v'
-            ? lim.thd_v_max_pct
-            : lim.thd_i_max_pct
-          : this.harmKind === 'v'
-            ? 8.0
-            : 15.0;
 
         global.QeeCharts.updateHarmonicsSpectrum('chart-harmonics-spectrum', {
           harmonicas: this.atual.harmonicas,
           kind: this.harmKind,
           phases: this.harmPhases,
-          thdLimit,
           fNom,
         });
       },
@@ -569,7 +559,9 @@
 
           this.historico = data;
           this.histLoadedForDevice = requestedDevice;
-          this.$nextTick(() => this.renderHistoryCharts());
+          this.$nextTick(() => {
+            requestAnimationFrame(() => this.renderHistoryCharts());
+          });
         } catch (err) {
           if (err && err.name === 'AbortError') return;
           this.histError = err.message || 'Erro ao consultar histórico.';
@@ -585,7 +577,6 @@
             global.QeeCharts.updateHistoryQuality('chart-hist-quality', {
               pontos: this.historico.pontos,
               metric: this.histQualityMetric,
-              limites: this.limites,
             });
           }
         });
@@ -594,13 +585,12 @@
       renderHistoryCharts() {
         const pontos = (this.historico && this.historico.pontos) || [];
         if (!pontos.length) return;
-        global.QeeCharts.updateHistoryVoltage('chart-hist-voltage', { pontos, limites: this.limites });
+        global.QeeCharts.updateHistoryVoltage('chart-hist-voltage', { pontos });
         global.QeeCharts.updateHistoryCurrent('chart-hist-current', { pontos });
-        global.QeeCharts.updateHistoryPower('chart-hist-power', { pontos, limites: this.limites });
+        global.QeeCharts.updateHistoryPower('chart-hist-power', { pontos });
         global.QeeCharts.updateHistoryQuality('chart-hist-quality', {
           pontos,
           metric: this.histQualityMetric,
-          limites: this.limites,
         });
       },
 
@@ -677,11 +667,6 @@
           if (this.activeTab === 'compliance') {
             this.loadConformidade();
           }
-          this.$nextTick(() => {
-            if (this.activeTab === 'realtime') this.renderRealtimeCharts();
-            if (this.activeTab === 'harmonics') this.renderHarmonicsCharts();
-            if (this.activeTab === 'history') this.renderHistoryCharts();
-          });
         } catch (err) {
           this.limitesError = err.message || 'Erro ao salvar limites.';
           this.pushToast(this.limitesError, 'error');
